@@ -5,6 +5,9 @@ internal sealed partial class Shell {
     void ToolsMenu(){
         var menu=new ContextMenu();
         void Option(string title,Action f){var item=new MenuItem{Header=title};item.Click+=(_,_)=>f();menu.Items.Add(item);}
+        Option("Android 앱 다운로드 QR",()=>Pair(true));
+        Option("매크로 자동 실행",RulesPanel);Option("연결 진단 · 실행 기록",Health);Option("플러그인 관리",()=>PluginsPanel());
+        Option("실행 앱 끌어놓기",RunningApps);Option("선택 버튼 일괄 편집",BatchPanel);
         Option("작업 환경 저장",()=>WorkspaceDialog());
         Option("도구 덱 추가",ToolPage);
         Option("다이내믹 덱 추가",DynamicPage);

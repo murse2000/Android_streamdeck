@@ -10,7 +10,7 @@ using Forms=System.Windows.Forms;
 namespace FlowDeck;
 internal sealed partial class Shell{
     static readonly Dictionary<string,string> Types=new(){
-        ["launch"]="프로그램 실행",["key"]="단축키",["text"]="텍스트 입력",["prompt"]="AI 프롬프트",["macro"]="멀티 액션 매크로",["url"]="웹사이트",["path"]="폴더 열기",["folder"]="하위 버튼 폴더",["profile"]="프로필 전환",["back"]="이전 화면",
+        ["launch"]="프로그램 실행",["key"]="단축키",["text"]="텍스트 입력",["prompt"]="AI 프롬프트",["plugin"]="플러그인",["macro"]="멀티 액션 매크로",["url"]="웹사이트",["path"]="폴더 열기",["folder"]="하위 버튼 폴더",["profile"]="프로필 전환",["back"]="이전 화면",
         ["transport"]="미디어 명령",["mic"]="마이크 전환",["media"]="미디어 제어",["volume"]="볼륨 슬라이더",["now"]="지금 재생 중",["mixer"]="오디오 패널",["appVolume"]="앱별 볼륨",["output"]="출력 장치 전환",["dial"]="볼륨 다이얼",["meter"]="오디오 레벨",["preset"]="오디오 프리셋",
         ["obs"]="OBS 녹화 상태",["caps"]="Caps Lock",["settings"]="Windows 소리 설정",["stats"]="CPU · RAM",["gpu"]="GPU · 온도",["network"]="네트워크",["disk"]="저장 공간",["ports"]="COM 포트",["adb"]="ADB 도구",["ssh"]="SSH 접속",["window"]="창 배치",["lock"]="화면 잠금"
     };
@@ -40,6 +40,7 @@ internal sealed partial class Shell{
         if(section==3){DynamicSettings(k);return;}
         if(section==1){LayoutSettings(k);return;}
         if(section==2){IconSettings(k);return;}
+        if(multi.Count>1)props.Children.Add(Btn("선택 "+multi.Count+"개 일괄 편집",BatchPanel,true));
         Label(props,"이름");var name=Field(k.Name);name.MaxLength=30;props.Children.Add(name);
         name.TextChanged+=(_,_)=>{if(Current?.Id==k.Id && name.Text.Trim()!="")Replace(Current with{Name=name.Text.Trim()},false);};
         Label(props,"동작 유형");var type=Pick(Types.Values,Types.Keys.ToList().IndexOf(k.Kind));props.Children.Add(type);
@@ -62,7 +63,7 @@ internal sealed partial class Shell{
             if(!values.Contains(k.Value))Replace(Current! with{Value=values[0]},false);
             pick.SelectionChanged+=(_,_)=>Replace(Current! with{Value=values[pick.SelectedIndex]});
         }
-        if(k.Kind=="launch"){
+        if(k.Kind=="plugin"){props.Children.Add(Btn("플러그인 연결",()=>PluginsPanel(k),true));}else if(k.Kind=="launch"){
             props.Children.Add(Btn("프로그램 바꾸기",()=>Library(true),true));
             var path=Txt(k.Value,11,Sub);path.ToolTip=k.Value;props.Children.Add(path);
         }else if(k.Kind is "folder" or "profile"){

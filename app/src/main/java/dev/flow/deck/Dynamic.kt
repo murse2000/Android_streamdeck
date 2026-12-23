@@ -70,16 +70,18 @@ private fun JSONObject.jobs():List<JSONObject>{
     return List(a.length()){a.getJSONObject(it)}
 }
 @Composable fun Completion(link:Link,frame:JSONObject?):Boolean{
+    val ctx=androidx.compose.ui.platform.LocalContext.current
     var prior by remember{mutableStateOf(emptyMap<String,String>())}
     var pulse by remember{mutableStateOf(false)}
     LaunchedEffect(frame){
         pulse=false
         val next=frame?.jobs().orEmpty().associate{it.optString("key") to it.optString("state")}
-        val done=next.any{(k,v)->v=="완료"&&prior[k] in listOf("작업 중","승인 대기")}
+        val done=frame?.jobs()?.firstOrNull{val k=it.optString("key");val v=it.optString("state");v in listOf("완료","승인 대기","오류","응답 지연")&&prior[k]!=null&&prior[k]!=v}
         prior=next
-        if(done&&link.online){
+        if(done!=null&&link.online){
+            val tone=alertTone(ctx,done.optString("agent"))
             val sound=runCatching{ToneGenerator(AudioManager.STREAM_NOTIFICATION,45)}.getOrNull()
-            try{sound?.startTone(ToneGenerator.TONE_PROP_ACK,220);repeat(2){pulse=true;delay(180);pulse=false;delay(160)}}
+            try{if(tone>=0)sound?.startTone(tone,220);repeat(2){pulse=true;delay(180);pulse=false;delay(160)}}
             finally{sound?.release();pulse=false}
         }
     }
@@ -90,6 +92,8 @@ private fun JSONObject.jobs():List<JSONObject>{
     val now=System.currentTimeMillis()/1000
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())){
         val forecast=frame.optJSONArray("forecast")
+        val active=jobs.filter{it.optString("state") in listOf("작업 중","승인 대기")}
+        if(active.isNotEmpty())Text("진행 프로젝트 "+active.map{it.optString("project")}.distinct().size+"개   ·   작업 "+active.size+"건   ·   승인 대기 "+active.count{it.optString("state")=="승인 대기"}+"건",color=blue,fontWeight=FontWeight.Bold)
         repeat(forecast?.length()?:0){Text(forecast!!.getString(it),color=blue,fontSize=14.sp)}
         if(forecast?.length()==0)Text("사용량 변화가 충분하고 초기화 전에 소진될 때 예상 시간이 표시됩니다.",fontSize=13.sp,color=ink.copy(.6f))
         for(agent in listOf("Codex","Claude Code","OpenCode")){
@@ -107,14 +111,16 @@ private fun JSONObject.jobs():List<JSONObject>{
                 val start=j.optLong("since")
                 val end=if(state=="작업 중"||state=="승인 대기")now else j.optLong("at")
                 val sec=(end-start).coerceAtLeast(0)
+                val eta=frame.optJSONObject("history")?.optJSONObject("estimates")?.optLong(j.optString("key"))?:0L
                 val tokens=j.optLong("tokens")
                 Row(Modifier.fillMaxWidth().padding(vertical=6.dp),verticalAlignment=Alignment.CenterVertically){
-                    Text(j.optString("project"),Modifier.weight(1f),maxLines=1,overflow=TextOverflow.Ellipsis)
+                    Text(j.optString("project"),Modifier.weight(1f).clickable{link.send("focusAgent",p.id+"|"+agent+"|"+j.optString("project")){}},maxLines=1,overflow=TextOverflow.Ellipsis)
                     Text(java.text.SimpleDateFormat("MM/dd HH:mm",java.util.Locale.KOREA).format(java.util.Date(j.optLong("at")*1000)),Modifier.width(114.dp),fontSize=13.sp)
-                    Text(state,Modifier.width(90.dp),color=when(state){"오류","승인 대기"->coral;"작업 중"->green;else->blue},fontSize=14.sp)
+                    Text(state,Modifier.width(90.dp),color=when(state){"오류","승인 대기","응답 지연"->coral;"작업 중"->green;else->blue},fontSize=14.sp)
                     Text(if(start>0)"%d:%02d".format(sec/60,sec%60) else "—",Modifier.width(82.dp),fontSize=13.sp)
                     Text(if(tokens>0)j.optString("unit")+" %,d 토큰".format(tokens) else "토큰 정보 없음",Modifier.width(175.dp),fontSize=13.sp)
                 }
+                if(eta>now&&state=="작업 중")Text("완료 예상 "+java.text.SimpleDateFormat("MM/dd HH:mm",java.util.Locale.KOREA).format(java.util.Date(eta*1000))+" · 같은 프로젝트의 이전 작업 기준",fontSize=13.sp,color=blue)
                 HorizontalDivider(color=ink.copy(.09f))
             }
         }

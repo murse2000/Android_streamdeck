@@ -113,6 +113,6 @@ internal sealed partial class Shell {
             Option("토글 · 두 번째 실행 동작",k.Alternate,(p,v)=>p with{Alternate=v},false);
             Label(extra,"성공할 때마다 두 동작을 교대로 실행");
         }
-        props.Children.Add(new Expander{Header="스마트 버튼 설정",Content=extra,Margin=new Thickness(0,10,0,4),IsExpanded=k.DoubleTap!=""||k.Hold!=""||k.Alternate!=""});
+        props.Children.Add(new Expander{Foreground=Ink,Header="스마트 버튼 설정",Content=extra,Margin=new Thickness(0,10,0,4),IsExpanded=k.DoubleTap!=""||k.Hold!=""||k.Alternate!=""});
     }
 }

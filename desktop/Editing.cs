@@ -108,7 +108,7 @@ internal sealed partial class Shell{
         };
     }
     void Decorate(Border tile,Pad k,string color){
-        if(k.Gradient)tile.Background=new LinearGradientBrush(Colors.White,(Color)ColorConverter.ConvertFromString("#55"+color[1..]),55);
+        if(k.Gradient)tile.Background=new LinearGradientBrush(data.Dark?Color.FromRgb(33,47,68):Colors.White,(Color)ColorConverter.ConvertFromString("#55"+color[1..]),55);
         if(k.Glow)tile.Effect=new System.Windows.Media.Effects.DropShadowEffect{Color=(Color)ColorConverter.ConvertFromString(color),ShadowDepth=0,Opacity=.8,BlurRadius=16};
         var menu=new ContextMenu();
         void Item(string name,Action fn){
@@ -147,19 +147,25 @@ internal sealed partial class Shell{
             ["find"]="검색 찾기",["copy"]="복사",["paste"]="붙여넣기",["save"]="저장",["timer"]="타이머",["macro"]="매크로",["cancel"]="중지",
             ["shot"]="화면 캡처",["star"]="즐겨찾기",["back"]="이전",["media"]="미디어 다음"};
         var list=new WrapPanel();
+        var category=Pick(["전체","프로그램","미디어","편집","제어"],0);
+        int Group(string key)=>key switch{
+            "folder" or "code" or "chrome" or "term" or "note"=>1,
+            "mic" or "music" or "volume" or "mute" or "play" or "media"=>2,
+            "copy" or "paste" or "save" or "find" or "key"=>3,_=>4};
         void Icons(){
             list.Children.Clear();
             foreach(var pair in Symbols.Where(x=>(x.Key+" "+names.GetValueOrDefault(x.Key)).Contains(search.Text.Trim(),StringComparison.OrdinalIgnoreCase))){
+                if(category.SelectedIndex>0&&category.SelectedIndex!=Group(pair.Key))continue;
                 var button=Btn("",()=>Batch(t=>t with{Icon=pair.Key,Image=""}));
                 if(k.Icon==pair.Key)button.Background=B("#DDE6FF");
                 button.ToolTip=pair.Key;button.Content=Symbol(pair.Key,18);button.Padding=new Thickness(6);list.Children.Add(button);
             }
         }
-        search.TextChanged+=(_,_)=>Icons();Icons();
+        category.SelectionChanged+=(_,_)=>Icons();search.TextChanged+=(_,_)=>Icons();Icons();
         props.Children.Add(Btn("아이콘 선택 · 검색",()=>{
             var w=Popup("아이콘 선택",390,425);
             var panel=new StackPanel{Margin=new Thickness(20)};
-            panel.Children.Add(search);panel.Children.Add(list);w.Content=Scroll(panel);
+            panel.Children.Add(category);panel.Children.Add(search);panel.Children.Add(list);w.Content=Scroll(panel);
             RoutedEventHandler close=(_,_)=>w.Close();list.AddHandler(Button.ClickEvent,close);
             w.Loaded+=(_,_)=>search.Focus();w.ShowDialog();list.RemoveHandler(Button.ClickEvent,close);panel.Children.Clear();
         }));

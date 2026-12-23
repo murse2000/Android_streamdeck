@@ -3,8 +3,9 @@ namespace FlowDeck;
 
 internal record JobInfo(string agent,string project,string state,long at,long since,long tokens,string unit,
     [property:System.Text.Json.Serialization.JsonIgnore]string InternalId){
-    static readonly ConcurrentDictionary<string,string> ids=new();
-    public string key=>ids.GetOrAdd(InternalId,_=>Guid.NewGuid().ToString("N"));
+    [System.Text.Json.Serialization.JsonIgnore]public long Counter {get;init;}
+    static readonly byte[] sessionKey=System.Security.Cryptography.RandomNumberGenerator.GetBytes(32);
+    public string key {get;}=Convert.ToHexString(System.Security.Cryptography.HMACSHA256.HashData(sessionKey,Encoding.UTF8.GetBytes(InternalId)))[..32];
 }
 internal static class AgentStatus {
     static readonly string Home=Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
@@ -14,7 +15,7 @@ internal static class AgentStatus {
     }
     static string Folder(string path)=>Path.GetFileName(path.TrimEnd('/','\\')) is {Length:>0} n?n[..Math.Min(n.Length,42)]:"로컬";
     static long Now=>DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-    static string State(string s,long at,bool running)=>s is "작업 중" or "승인 대기"&&(!running||Now-at>900)?"상태 미확인":s;
+    static string State(string s,long at,bool running)=>s is "작업 중" or "승인 대기"&&!running?"상태 미확인":s=="작업 중"&&Now-at>900?"응답 지연":s;
     static JsonElement Field(JsonElement e,string name)=>e.ValueKind==JsonValueKind.Object&&e.TryGetProperty(name,out var v)?v:default;
     static string Text(JsonElement e,string name)=>Field(e,name) is {ValueKind:JsonValueKind.String} v?v.GetString()??"":"";
     static long Number(JsonElement e,string name)=>Field(e,name) is {ValueKind:JsonValueKind.Number} v&&v.TryGetInt64(out long n)?n:0;
@@ -26,14 +27,22 @@ internal static class AgentStatus {
         string folder="",state="",unit=claude?"응답":"세션";
         long at=0,since=0,tokens=0,baseline=0;
         string turn="";
+        int size=(int)Math.Min(length,2097152);
+        using var lease=System.Buffers.MemoryPool<byte>.Shared.Rent(Math.Max(size,1));
+        var bytes=lease.Memory[..size];
+        try{
         if(!claude){
-            var head=new byte[(int)Math.Min(length,262144)];file.ReadExactly(head);
-            int end=Array.IndexOf(head,(byte)10);
-            if(end>0)try{using var first=JsonDocument.Parse(head.AsMemory(0,end));folder=Text(Field(first.RootElement,"payload"),"cwd");}catch(JsonException){}
+            var head=bytes[..Math.Min(size,262144)];file.ReadExactly(head.Span);
+            int end=head.Span.IndexOf((byte)10);
+            if(end>0)try{using var first=JsonDocument.Parse(head[..end]);folder=Text(Field(first.RootElement,"payload"),"cwd");}catch(JsonException){}
         }
-        var bytes=new byte[(int)Math.Min(length,2097152)];file.Position=length-bytes.Length;file.ReadExactly(bytes);
-        foreach(var line in Encoding.UTF8.GetString(bytes).Split('\n')){
-            if(line.Length is 0 or >131072||!claude&&!line.Contains("\"event_msg\""))continue;
+        file.Position=length-size;file.ReadExactly(bytes.Span);
+        ReadOnlyMemory<byte> remaining=bytes;
+        while(!remaining.IsEmpty){
+            int end=remaining.Span.IndexOf((byte)10);
+            var line=end<0?remaining:remaining[..end];
+            remaining=end<0?default:remaining[(end+1)..];
+            if(line.Length is 0 or >131072||!claude&&line.Span.IndexOf("\"event_msg\""u8)<0)continue;
             try{
                 using var d=JsonDocument.Parse(line);var root=d.RootElement;
                 if(!DateTimeOffset.TryParse(Text(root,"timestamp"),out var stamp))continue;
@@ -70,10 +79,12 @@ internal static class AgentStatus {
                 at=t;
             }catch(JsonException){}
         }
+        }finally{bytes.Span.Clear();}
+        var counter=tokens;
         if(!claude&&baseline>0&&tokens==baseline)tokens=0;
         if(!claude&&baseline>0&&tokens>baseline){tokens-=baseline;unit="작업";}
         if(since==0&&last.job?.state=="작업 중"&&state=="작업 중")since=last.job.since;
-        var job=at==0?null:new JobInfo(claude?"Claude Code":"Codex",Folder(folder),state,at,since,tokens,unit,f.FullName);
+        var job=at==0?null:new JobInfo(claude?"Claude Code":"Codex",Folder(folder),state,at,since,tokens,unit,f.FullName){Counter=counter};
         if(cache.Count>64)cache.Clear();cache[f.FullName]=(length,job);return job;
     }
     static void Logs(bool claude,List<JobInfo> result){
@@ -113,7 +124,7 @@ internal static class AgentStatus {
                 while(sqlite3_step(stmt)==100){
                     long t=sqlite3_column_int64(stmt,2)/1000;
                     string s=Col(5)!=""?"오류":Col(3)=="user"||Col(4) is "" or "tool-calls"?"작업 중":"완료";
-                    jobs.Add(new("OpenCode",Folder(Col(1)),State(s,t,running),t,sqlite3_column_int64(stmt,7)/1000,sqlite3_column_int64(stmt,6),"세션",Col(0)));
+                    jobs.Add(new("OpenCode",Folder(Col(1)),State(s,t,running),t,sqlite3_column_int64(stmt,7)/1000,sqlite3_column_int64(stmt,6),"세션",Col(0)){Counter=sqlite3_column_int64(stmt,6)});
                 }
             }finally{sqlite3_finalize(stmt);}
         }finally{if(db!=0)sqlite3_close(db);}
@@ -121,7 +132,7 @@ internal static class AgentStatus {
     public static JobInfo[] Jobs(){
         List<JobInfo> jobs=[];
         try{Logs(false,jobs);}catch{}try{Logs(true,jobs);}catch{}try{OpenCode(jobs);}catch{}
-        return jobs.OrderByDescending(j=>j.state is "작업 중" or "승인 대기").ThenByDescending(j=>j.at).ToArray();
+        return jobs.OrderByDescending(j=>j.state=="승인 대기"?3:j.state=="작업 중"?2:0).ThenByDescending(j=>j.at).ToArray();
     }
     public static string Read()=>Summary(Jobs());
     public static string Summary(JobInfo[] jobs)=>string.Join("\n",new[]{"Codex","Claude Code","OpenCode"}.Select(name=>{

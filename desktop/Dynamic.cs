@@ -11,7 +11,7 @@ internal sealed partial class Bridge {
             if(!samples.TryGetValue(name,out var s)||s.reset!=q.resetAt||s.left<left||now-s.at>21600){samples[name]=(now,left,q.resetAt);continue;}
             if(s.left==left||now-s.at<60)continue;
             long seconds=left*(now-s.at)/(s.left-left);
-            if(now+seconds<q.resetAt)lines.Add(name+" 약 "+Math.Max(1,seconds/60)+"분 후 소진 예상");
+            if(now+seconds<q.resetAt)lines.Add(name+" · "+DateTimeOffset.FromUnixTimeSeconds(now+seconds).LocalDateTime.ToString("MM/dd HH:mm")+" 소진 예상");
         }
         return lines.ToArray();
     }
@@ -24,12 +24,15 @@ internal sealed partial class Bridge {
         return new{radius=preview.Radius,shade=preview.Shade,speed=preview.Speed,guard=k.Guard,onIcon=k.OnIcon,badge=k.Badge,folder=folder?.Keys.Take(4).Select(t=>t.Icon).ToArray(),count=folder?.Keys.Count,
             choices=choices?.Select(t=>new{id=t.Id,name=t.Name,icon=t.Icon}).ToArray()};
     }
-    string FocusAgent(string value){
-        var a=value.Split('|',2);
-        if(a.Length!=2||!Ui(()=>Current().Keys.Any(k=>k.Id==a[0]&&k.Kind=="agents")))throw new Exception("에이전트 카드 확인");
+    async Task<string> FocusAgent(string value,CancellationToken ct){
+        var a=value.Split('|',3);
+        if(Locked||a.Length<2||!Ui(()=>Current().Keys.Any(k=>!k.Guard&&k.Id==a[0]&&k.Kind=="agents")))throw new Exception("에이전트 카드 확인");
         var app=a[1] switch{"Codex"=>"codex","OpenCode"=>"opencode","Claude Code"=>"claude",_=>throw new Exception("앱 확인")};
-        var window=DesktopWindows.List().FirstOrDefault(w=>string.Equals(Path.GetFileNameWithoutExtension(w.Slot.File),app,StringComparison.OrdinalIgnoreCase));
-        if(window==null||!AppWindows.Activate(window.Slot.File))throw new Exception("실행 중인 전용 앱 창을 찾지 못했습니다.");
+        var windows=DesktopWindows.List().Where(w=>string.Equals(Path.GetFileNameWithoutExtension(w.Slot.File),app,StringComparison.OrdinalIgnoreCase)).ToArray();
+        string project=a.Length==3?a[2]:"";
+        var choices=windows.Length<=1?windows:windows.Where(w=>project!=""&&w.Title.Contains(project,StringComparison.OrdinalIgnoreCase)).ToArray();
+        if(choices.Length!=1)throw new Exception("전용 앱 창을 하나로 특정할 수 없습니다.");
+        await DesktopWindows.Control(choices[0],"open",ct);
         return "";
     }
 }

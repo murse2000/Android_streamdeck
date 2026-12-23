@@ -22,10 +22,10 @@ internal sealed partial class Shell {
         Set("이 프로그램이 실행 중이면",a.When,(s,v)=>s with{When=v},true);
         Set("기본 동작 대신 실행",a.Then,(s,v)=>s with{Then=v});
         Set("성공 시 켜짐 표시 전환",a.Link,(s,v)=>s with{Link=v});
-        props.Children.Add(new Expander{Header="스와이프 · 조건 · 상태 연동",Content=panel,Margin=new Thickness(2,8,0,8)});
+        props.Children.Add(new Expander{Foreground=Ink,Header="스와이프 · 조건 · 상태 연동",Content=panel,Margin=new Thickness(2,8,0,8)});
     }
     void SequenceDialog(string id,string value){
-        var w=Popup("멀티 액션 편집기",574,600);
+        var w=Popup("멀티 액션 편집기",660,600);
         var g=GridOf("*","54,*,52,54,54");g.Margin=new Thickness(20);w.Content=g;
         Put(g,Txt("실행 순서   ·   단계를 끌어서 이동",19,Ink,true));
         var steps=value.Split('\n',StringSplitOptions.TrimEntries|StringSplitOptions.RemoveEmptyEntries).ToList();
@@ -48,13 +48,14 @@ internal sealed partial class Shell {
             int to=list.ItemContainerGenerator.IndexFromContainer(ItemsControl.ContainerFromElement(list,(DependencyObject)e.OriginalSource)??list);
             var line=steps[i];steps.RemoveAt(i);if(to<0)to=steps.Count;steps.Insert(to,line);Draw(to);
         };
-        var choice=Pick(new[]{"key Ctrl+C","wait 500","text 안녕하세요","volume 40","transport toggle","url https://","profile 기본","mic","window left","launch "+Path.Combine(Environment.SystemDirectory,"notepad.exe")},0);
-        Put(g,Row(choice,Btn("추가",()=>{steps.Add((string)choice.SelectedItem);Draw(steps.Count-1);}),
+        var choice=Pick(new[]{"key Ctrl+C","waitwindow notepad.exe","if notepad.exe","else","end","repeat 3","breakif !notepad.exe","wait 500","text 안녕하세요","volume 40","transport toggle","url https://","profile 기본","mic","window left","launch "+Path.Combine(Environment.SystemDirectory,"notepad.exe")},0);
+        choice.Width=255;Put(g,Row(choice,Btn("추가",()=>{steps.Add((string)choice.SelectedItem);Draw(steps.Count-1);}),
             Btn("수정",()=>{int i=list.SelectedIndex;if(i>=0&&field.Text.Trim()!=""){steps[i]=field.Text.Trim();Draw(i);}}),
             Btn("삭제",()=>{int i=list.SelectedIndex;if(i>=0){steps.RemoveAt(i);Draw(i);}})),0,3);
         Put(g,Row(Btn("키 · 클릭 녹화",()=>{var recorded=RecordInput(w,64-steps.Count);steps.AddRange(recorded);Draw(steps.Count-1);}),
-            Btn("취소",w.Close),Btn("순서 저장",()=>{
+            Btn("조건 도움말",()=>MessageBox.Show(w,"waitwindow 앱.exe  ·  표시 창을 최대 30초 대기\nif 앱.exe / else / end  ·  실행 분기\nrepeat 3 / breakif !앱.exe / end  ·  창이 사라지면 중단\n창 제목 일부도 가능합니다. 한 줄에 한 단계씩 입력하세요.")),Btn("취소",w.Close),Btn("순서 저장",()=>{
                 if(steps.Count is <1 or >64){MessageBox.Show("1~64단계를 지정하세요.");return;}
+                try{Flow.Parse(string.Join("\n",steps));}catch(Exception e){MessageBox.Show(w,e.Message);return;}
                 if(Current?.Id==id)Replace(Current with{Value=string.Join("\n",steps)});w.Close();
             },true)),0,4);
         w.ShowDialog();

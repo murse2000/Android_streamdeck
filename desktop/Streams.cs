@@ -38,7 +38,7 @@ internal sealed partial class Bridge {
     public void Prune(){
         foreach(var (id,s) in sources)if(Lookup(id)?.Kind!=s.Kind||Lookup(id)?.Guard==true)sources.TryRemove(id,out _);
     }
-    public void Revoke()=>sources.Clear();
+    public void Revoke(){AllowAudio=false;sources.Clear();}
     public MiniSource? Source(Pad k)=>sources.TryGetValue(k.Id,out var s)&&s.Kind==k.Kind?s:null;
     public void Share(Pad k,MiniSource? source){
         sources.TryRemove(k.Id,out _);
@@ -66,20 +66,22 @@ internal sealed partial class Bridge {
         var cameras=new Dictionary<MiniSource,CameraFeed>();
         var pending=new Dictionary<MiniSource,Task<string>>();
         var agents="";long next=0;
+        var log=ActivityLog.Load();object? timeline=null;long summaryDue=0;
         var workers=new Dictionary<string,Task>();
         try{
             while(!ct.IsCancellationRequested){
                 string page=request.Page,zoom=request.Zoom;
-                if(!Locked&&Environment.TickCount64>=next&&Ui(()=>Current().Keys.Any(k=>k.Kind=="agents"||k.Badge is "jobs" or "alerts"))){
-                    jobs=AgentStatus.Jobs();agents=AgentStatus.Summary(jobs);next=Environment.TickCount64+4000;
+                if(!Locked&&Environment.TickCount64>=next&&Ui(()=>data.Pages.Any(p=>p.Keys.Any(k=>!k.Guard&&(k.Kind=="agents"||k.Badge is "jobs" or "alerts"))))){
+                    jobs=AgentStatus.Jobs();log.Sample(jobs);timeline=log.Snapshot(jobs);agents=AgentStatus.Summary(jobs);next=Environment.TickCount64+4000;
                 }
                 Pad[] keys=page==current&&!Locked?Ui(()=>Current().Keys.Where(k=>!k.Guard&&k.Kind is "agents" or "camera" or "screen" or "tail").ToArray()):[];
-                foreach(var s in cameras.Keys.Where(s=>!keys.Any(k=>ReferenceEquals(Source(k),s))).ToArray()){
+                foreach(var s in cameras.Keys.Where(s=>!keys.Any(k=>(zoom==""||zoom==k.Id)&&ReferenceEquals(Source(k),s))).ToArray()){
                     cameras[s].Dispose();cameras.Remove(s);
                 }
                 if(zoom=="")request.Visible=null;
                 foreach(var stale in pending.Where(x=>x.Value.IsCompleted).Select(x=>x.Key).ToArray())pending.Remove(stale);
                 foreach(var k in keys){
+                    if(zoom!=""&&zoom!=k.Id&&k.Kind=="camera")continue;
                     var source=Source(k);bool large=zoom==k.Id;
                     if(source is {Kind:"screen",Window:not null,Reconnect:true}&&source.Closed()){
                         var match=DesktopWindows.List().Where(w=>string.Equals(w.Slot.File,source.Window.Slot.File,StringComparison.OrdinalIgnoreCase)).ToArray();
@@ -94,7 +96,8 @@ internal sealed partial class Bridge {
                     string text="",jpeg="";int progress=-1;
                     try{
                         if(k.Kind=="agents"){
-                            text=agents;
+                            if(Environment.TickCount64<summaryDue&&keys.Count(t=>t.Kind=="agents")==1)continue;
+                            text=agents;summaryDue=Environment.TickCount64+1000;
                         }else if(source==null)text="PC에서 소스 선택";
                         else if(k.Kind=="tail"){
                             text=source.Target.StartsWith("job:")?dash.Log(source.Target[4..]):LogBuffer.Tail(source.Target);
@@ -124,8 +127,9 @@ internal sealed partial class Bridge {
                         if(source!=null&&cameras.Remove(source,out var failed)){failed.Dispose();sources.TryRemove(new KeyValuePair<string,MiniSource>(k.Id,source));}
                     }
                     if(Locked||page!=current||page!=request.Page||!ReferenceEquals(source,Source(k)))continue;
-                    await Send(ws,new{v=1,type="live",page,id=k.Id,text,jpeg,progress,tasks=k.Kind=="agents"?jobs:null,forecast=k.Kind=="agents"?Forecast():null,control=source?.Control==true&&large&&jpeg!=""},ct);
+                    await Send(ws,new{v=1,type="live",page,id=k.Id,text,jpeg,progress,canListen=AllowAudio,history=k.Kind=="agents"&&large?timeline:null,tasks=k.Kind=="agents"?jobs:null,forecast=k.Kind=="agents"?Forecast():null,control=source?.Control==true&&large&&jpeg!=""},ct);
                 }
+                foreach(var id in workers.Where(x=>x.Value.IsCompleted).Select(x=>x.Key).ToArray())workers.Remove(id);
                 await Task.Delay(workers.Count>0?240:zoom!=""?300:keys.Any(k=>k.Kind is "screen" or "camera")?600:950,ct);
             }
         }finally{foreach(var camera in cameras.Values)camera.Dispose();}

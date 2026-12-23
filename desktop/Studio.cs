@@ -47,7 +47,7 @@ public class Page {
     }
 }
 
-public class Studio {
+public partial class Studio {
     public static readonly string Root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         Environment.GetCommandLineArgs().Contains("--qa")?"FlowDeck.Test":"FlowDeck.Desktop");
     public static string DataFile=>Path.Combine(Root,"studio.json");
@@ -70,8 +70,19 @@ public class Studio {
     public string Serial {get;set;}="";
     public string Active {get;set;}="";
     public bool Pinned {get;set;}
+    public bool UsbFallback {get;set;}=true;
+    public bool RestoreStreams {get;set;}=true;
+    public List<string> Extensions {get;set;}=[];
+    public Dictionary<string,string> Bindings {get;set;}=new();
+    public List<AutoRule> Rules {get;set;}=[];
+    public Dictionary<string,string> LastRun {get;set;}=new();
+    public bool Dark {get;set;}
+    public bool Narrow {get;set;}
+    public int InspectorWidth {get;set;}
+    public bool CheckUpdates {get;set;}=true;
     public void Save(){
         Directory.CreateDirectory(Root);
+        Checkpoint();
         FlowDeckStore.WriteAtomic(DataFile,JsonSerializer.Serialize(this,Json));
     }
     public static Studio Load(){

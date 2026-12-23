@@ -29,15 +29,15 @@ internal sealed partial class Shell {
             var f=Field(k.Value);props.Children.Add(f);
             f.LostKeyboardFocus+=(_,_)=>{if(Current?.Id==k.Id&&int.TryParse(f.Text,out var n))Replace(Current with{Value=Math.Clamp(n,1,86400).ToString()},false);};
         }
-        if(k.Kind=="agents")Label(props,"최근 작업 상태 · 대화 내용 제외");
+        if(k.Kind=="agents")Label(props,"프로젝트 · 작업 기록 · 사용량");
         if(k.Kind is not ("screen" or "camera" or "tail"))return;
         var source=server.Source(k);
         Label(props,source==null?"이 PC에서 공유할 소스 선택":"공유 허용됨 · PC 잠금 시 해제");
         if(source!=null)props.Children.Add(Txt(source.Window?.Title??(source.Kind=="screen"?source.Crop.ToString():source.Kind=="camera"?"비디오 입력":source.Target.StartsWith("job:")?"빌드 · 서버 출력":Path.GetFileName(source.Target)),12,Sub));
         void Share(MiniSource? s){if(Current?.Id==k.Id){server.Share(k,s);Inspector();}}
         if(k.Kind=="screen"){
-            int[] rates=[0,5,10,15,30];
-            var speed=Pick(["자동 · 15 / 확대 30 FPS","5 FPS","10 FPS","15 FPS","30 FPS"],Array.IndexOf(rates,k.Fps));
+            int[] rates=[0,5,10,15,30,60];
+            var speed=Pick(["자동 · 15 / 확대 30 FPS","5 FPS","10 FPS","15 FPS","30 FPS","60 FPS · 지원 기기"],Array.IndexOf(rates,k.Fps));
             props.Children.Add(speed);
             speed.SelectionChanged+=(_,_)=>{if(Current?.Id==k.Id&&speed.SelectedIndex>=0)Replace(Current with{Fps=rates[speed.SelectedIndex]},false);};
             var reconnect=new CheckBox{Content="같은 앱 재실행 시 다시 공유",IsChecked=source?.Reconnect==true,Margin=new Thickness(0,4,0,6)};

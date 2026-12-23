@@ -13,9 +13,10 @@ internal sealed partial class Bridge {
         if(Interlocked.CompareExchange(ref sequence,source,null)!=null){source.Dispose();throw new Exception("매크로 실행 중 · 중지 후 다시 실행하세요.");}
         _=Task.Run(async ()=>{
             try{
-                await cmd.Run("macro",pad.Value,source.Token);
+                await Flow.Run(pad.Value,s=>Flow.Match(DesktopWindows.List(),s),
+                    (op,arg)=>cmd.Run(op,arg,source.Token,true),msg=>Trace(pad.Name+" · "+msg),source.Token);
                 source.Token.ThrowIfCancellationRequested();done();dash.Messages.Enqueue(pad.Name+" 완료");
-            }catch(OperationCanceledException){}catch(Exception e){dash.Messages.Enqueue("매크로 실패 · "+e.Message);}
+            }catch(OperationCanceledException){Trace("매크로 중지");}catch(Exception e){Trace("매크로 실패 · "+e.Message);dash.Messages.Enqueue("매크로 실패 · "+e.Message);}
             finally{Interlocked.CompareExchange(ref sequence,null,source);source.Dispose();}
         });
     }

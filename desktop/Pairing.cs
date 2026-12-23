@@ -25,10 +25,20 @@ internal sealed partial class Shell {
             .Where(a=>a.AddressFamily==System.Net.Sockets.AddressFamily.InterNetwork)
             .Where(a=>{var b=a.GetAddressBytes();return b[0]==10||b[0]==192&&b[1]==168||b[0]==172&&b[1]>=16&&b[1]<=31;})
             .Select(a=>a.ToString()).Distinct().Append("127.0.0.1").ToList();
-    void Pair(){
+    static Image QrImage(string payload){
+        var png=Apps.Image(Convert.ToBase64String(FlowDeckQr.CreatePng(payload,8)));
+        var image=new Image{Source=png,Width=264,Height=264,SnapsToDevicePixels=true};
+        RenderOptions.SetBitmapScalingMode(image,BitmapScalingMode.NearestNeighbor);
+        return image;
+    }
+    void Pair()=>Pair(false);
+    void Pair(bool download){
         var w=Popup("Flow Deck 연결 설정",760,625);var g=GridOf("*,*");g.Margin=new Thickness(22);w.Content=g;
         var left=new StackPanel{Margin=new Thickness(0,0,16,0)};Put(g,Scroll(left));
-        var panel=new StackPanel{Margin=new Thickness(10)};Put(g,Card(panel),1);
+        var right=GridOf("*","a,*");
+        var tabs=GridOf("*,*");Put(right,tabs);
+        var panel=new StackPanel{Margin=new Thickness(8,12,8,0)};
+        Put(right,Scroll(panel),0,1);Put(g,Card(right),1);
         left.Children.Add(Txt("태블릿 연결",21,Ink,true));
         var addresses=Addresses();
         Label(left,"Wi-Fi / USB 테더링 주소");
@@ -37,14 +47,30 @@ internal sealed partial class Shell {
         Label(left,"포트");var port=Field(data.Port.ToString());left.Children.Add(port);
         Label(left,"ADB 실행 파일");var adb=Field(data.Adb);left.Children.Add(adb);
         Label(left,"ADB 기기 번호 · 한 대일 때 생략");var serial=Field(data.Serial);left.Children.Add(serial);
+        var fallback=new CheckBox{Content="Wi-Fi 끊김 시 USB ADB도 허용",IsChecked=data.UsbFallback,Margin=new Thickness(0,5,0,6)};
+        left.Children.Add(fallback);
         var message=Txt("",13,Sub);message.TextWrapping=TextWrapping.Wrap;
         void Code(){
+            tabs.Children.Clear();
+            Put(tabs,Btn("PC 연결",()=>{download=false;Code();},!download));
+            Put(tabs,Btn("앱 다운로드",()=>{download=true;Code();},download),1);
             panel.Children.Clear();
+            if(download){
+                string url=FlowDeckQr.AndroidInstallUrl;
+                var title=Txt("Android  ·  "+FlowDeckQr.ReleaseTag,18,Ink,true);
+                title.HorizontalAlignment=HorizontalAlignment.Center;
+                title.Margin=new Thickness(0,0,0,10);panel.Children.Add(title);
+                panel.Children.Add(QrImage(url));
+                var help=Txt("태블릿 기본 카메라로 스캔하면 GitHub에서 APK를 받습니다. 설치 후 Flow Deck에서 PC 연결 QR을 스캔하세요.",13,Sub);
+                help.TextWrapping=TextWrapping.Wrap;help.TextTrimming=TextTrimming.None;
+                help.Margin=new Thickness(0,12,0,8);panel.Children.Add(help);
+                var copy=Btn("다운로드 링크 복사",()=>{Clipboard.SetText(url);message.Text="APK 다운로드 링크를 복사했습니다.";});
+                copy.ToolTip=url;panel.Children.Add(copy);
+                return;
+            }
             if(!server.Running){Label(panel,"왼쪽에서 연결을 시작하세요.");return;}
             panel.Children.Add(Txt(data.Address+":"+data.Port,18,Blue,true));
-            var png=Apps.Image(Convert.ToBase64String(FlowDeckQr.CreatePng(server.Qr,8)));
-            var im=new Image{Source=png,Width=270,Height=270};
-            RenderOptions.SetBitmapScalingMode(im,BitmapScalingMode.NearestNeighbor);panel.Children.Add(im);
+            panel.Children.Add(QrImage(server.Qr));
             var pin=Txt(server.Fingerprint,13);pin.TextWrapping=TextWrapping.Wrap;pin.FontFamily=new FontFamily("Consolas");
             Label(panel,"인증서 지문");panel.Children.Add(pin);
             var tip=Txt("태블릿 설정에서 QR을 촬영한 후 지문을 확인하세요. 이 QR은 공유하지 마세요.",13,Sub);tip.Margin=new Thickness(0,15,0,0);tip.TextWrapping=TextWrapping.Wrap;panel.Children.Add(tip);
@@ -54,9 +80,9 @@ internal sealed partial class Shell {
                 if(!int.TryParse(port.Text,out int n)||n is <1024 or >65535)throw new Exception("포트 범위는 1024~65535입니다.");
                 left.IsEnabled=false;
                 await server.Stop();data.Enabled=false;
-                data.Address=addresses[addr.SelectedIndex];data.Port=n;data.Adb=adb.Text.Trim();data.Serial=serial.Text.Trim();
+                data.UsbFallback=fallback.IsChecked==true;data.Address=addresses[addr.SelectedIndex];data.Port=n;data.Adb=adb.Text.Trim();data.Serial=serial.Text.Trim();
                 if(rotate)server.Rotate();
-                await server.Start();data.Enabled=true;data.Save();Code();
+                await server.Start();data.Enabled=true;data.Save();download=false;Code();
                 message.Text=data.Address=="127.0.0.1"?await new Commands(data,_=>{}).Adb("reverse",CancellationToken.None):"서버 실행 중 · 동일 네트워크에서 연결하세요.";
             }catch(Exception ex){message.Text=ex.Message;Code();}finally{left.IsEnabled=true;}
         }
@@ -66,7 +92,18 @@ internal sealed partial class Shell {
         left.Children.Add(Btn("지정한 ADB 기기에 연결 요청",async ()=>{
             try{await PairDevice(serial.Text.Trim());message.Text="태블릿에서 지문을 확인해 주세요.";}catch(Exception ex){message.Text=ex.Message;}
         }));
-        left.Children.Add(message);Code();w.ShowDialog();
+        left.Children.Add(message);Code();
+        if(args.Contains("--qa")&&args.Contains("--qr-test")&&download){
+            w.ContentRendered+=(_,_)=>{
+                var bitmap=new RenderTargetBitmap((int)g.ActualWidth,(int)g.ActualHeight,96,96,PixelFormats.Pbgra32);
+                var visual=new DrawingVisual();
+                using(var dc=visual.RenderOpen())dc.DrawRectangle(new VisualBrush(g),null,new Rect(g.RenderSize));
+                bitmap.Render(visual);
+                var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(bitmap));
+                using var file=File.Create(Path.Combine(Studio.Root,"download-qr.png"));encoder.Save(file);w.Close();
+            };
+        }
+        w.ShowDialog();
     }
     async Task Verify(){
         var path=Studio.Root;
@@ -80,6 +117,7 @@ internal sealed partial class Shell {
             using var stream=File.Create(System.IO.Path.Combine(path,file));png.Save(stream);
         }
         Snap("preview.png");
+        if(args.Contains("--qr-test"))Pair(true);
         var test=programs.First(a=>a.Name.Equals("notepad",StringComparison.OrdinalIgnoreCase));
         page=new Page{Name="검증"};data.Pages.Add(page);
         Register(test.Path,false);var app=Current!;
@@ -89,6 +127,7 @@ internal sealed partial class Shell {
                 if(props.ActualHeight>inspectorHost.RowDefinitions[1].ActualHeight+1)throw new Exception("inspector overflow "+section);
             }
             section=0;Inspector();
+            qaTheme?.Invoke();await Task.Delay(180);Snap("dark.png");qaTheme?.Invoke();
             var ow=Width;var oh=Height;Width=980;Height=650;await Task.Delay(350);
             for(section=0;section<4;section++){
                 Inspector();Snap($"compact-{section}.png");
@@ -163,7 +202,7 @@ internal sealed partial class Shell {
             var agents=await Task.Run(AgentStatus.Read);
             if(agents.Split('\n').Length!=3)throw new Exception("agents");
             History(false);AddTemplate(true);DeckBackup.Parse(DeckBackup.Export(data));History(false);
-            File.WriteAllText(Path.Combine(path,"qa20.txt"),"compact layout cycle guard adaptive video templates canvas build progress mobile creation swipe timer condition link cancel revoke ok\n"+agents);
+            File.WriteAllText(Path.Combine(path,"qa20.txt"),"automation triggers plugins loopback204 reports replay adaptive37 dark theme timeline backup compact layout cycle guard adaptive video templates canvas build progress mobile creation swipe timer condition link cancel revoke ok\n"+agents);
             File.WriteAllText(Path.Combine(path,"qa17.txt"),"grids history motions templates git build ok; windows="+DesktopWindows.List().Length);
         }
         var saved=DeckBackup.Export(data);

@@ -85,8 +85,10 @@ class Link(val notice:(String)->Unit) {
     var focus by mutableStateOf(false)
     var usage by mutableStateOf(emptyList<Service>())
     private val main=Handler(Looper.getMainLooper())
+    val playback=DeckAudio()
     val players=java.util.concurrent.ConcurrentHashMap<String,AvcPlayer>()
     @Volatile private var socket:WebSocket?=null
+    private val instance=java.util.UUID.randomUUID().toString()
     private var id=0L
     private val pending=mutableMapOf<Long,(Boolean)->Unit>()
     private fun cancelPending(){
@@ -104,7 +106,7 @@ class Link(val notice:(String)->Unit) {
     }
     fun stop() {
         main.removeCallbacksAndMessages(null)
-        cancelPending()
+        cancelPending();playback.stop()
         socket?.cancel()
         socket=null
         offer=null
@@ -128,16 +130,19 @@ class Link(val notice:(String)->Unit) {
         delay=1000
         connect(e)
     }
-    private fun connect(e:Endpoint) {
+    private fun connect(e:Endpoint,usb:Boolean=false) {
         status="연결 중"
-        val req=Request.Builder().url("wss://${e.address}/deck").header("Authorization","Bearer ${e.token}").build()
+        val address=if(usb)"127.0.0.1:"+e.address.substringAfter(':') else e.address
+        val req=Request.Builder().url("wss://$address/deck").header("Authorization","Bearer ${e.token}").build()
         val listener=object:WebSocketListener(){
             override fun onOpen(ws:WebSocket,response:Response) {
-                ws.send("""{"v":1,"type":"hello","client":"android","studio":1,"audio":1,"v2":1,"avc":1}""")
+                ws.send("""{"v":1,"type":"hello","client":"android","instance":"$instance","studio":1,"audio":1,"v2":1,"avc":1}""")
             }
             var lastAck=0L
             override fun onMessage(ws:WebSocket,bytes:okio.ByteString){
-                if(socket!==ws||bytes.size !in 45..2097192)return
+                if(socket!==ws)return
+                if(bytes.size in 6..65536&&bytes.rangeEquals(0,byteArrayOf(83,78,68,33),0,4)){playback.accept(bytes.toByteArray());return}
+                if(bytes.size !in 45..2097192)return
                 val data=bytes.toByteArray()
                 val key=String(data,0,32,Charsets.US_ASCII)
                 players[key]?.frame(data)
@@ -168,7 +173,9 @@ class Link(val notice:(String)->Unit) {
                                 focus=m.getBoolean("focus")
                                 m.optJSONArray("usage")?.let { usage=services(it) }
                                 online=true
-                                status="PC 연결됨"
+                                status=if(usb)"PC 연결됨 · USB" else "PC 연결됨"
+                                val probe=m.optLong("probe")
+                                if(probe>0)send("echo",probe.toString()){}
                                 delay=1000
                             }
                             "layout.offer" -> if(online && offer==null) {
@@ -192,22 +199,23 @@ class Link(val notice:(String)->Unit) {
             fun lost(ws:WebSocket,auth:Boolean) {
                 main.post {
                     if(socket!==ws) return@post
-                    online=false;live.clear()
+                    online=false;playback.stop();live.clear()
                     cancelPending()
                     offer=null
                     socket=null
                     usage=emptyList()
                     status=if(auth) "인증 확인" else "재연결 중"
                     if(!auth){
-                        main.postDelayed({connect(e)},delay)
-                        delay=(delay*2).coerceAtMost(15000)
+                        val fallback=!usb&&!e.address.startsWith("127.0.0.1:")
+                        main.postDelayed({connect(e,fallback)},if(fallback)250L else delay)
+                        if(!fallback)delay=(delay*2).coerceAtMost(5000)
                     }
                 }
             }
         }
         val ws=client!!.newWebSocket(req,listener)
         socket=ws
-        main.postDelayed({if(ws===socket && !online) ws.cancel()},12000)
+        main.postDelayed({if(ws===socket && !online) ws.cancel()},if(usb)2500 else 6000)
     }
     fun publish(profile:Int,tiles:List<Tile>) {
         if(online && board==null) socket?.send(JSONObject().put("v",1).put("type","layout")

@@ -7,6 +7,7 @@ using System.Threading.Channels;
 namespace FlowDeck;
 
 internal sealed partial class Bridge(Studio data) {
+    readonly System.Collections.Concurrent.ConcurrentDictionary<string,bool> busyPlugins=new();
     readonly FlowDeckStore store=new();
     readonly Devices devices=new();
     readonly Dashboard dash=new(data);
@@ -54,6 +55,20 @@ internal sealed partial class Bridge(Studio data) {
             if(toggle)toggles[k.Id]=!on;
             if(extra is {Link.Length:>0})lights.AddOrUpdate(extra.Link,true,(_,b)=>!b);
         }
+        if(pad.Kind=="plugin"){
+            var plug=Ui(()=>{
+                var raw=SecretStore.Unprotect(data.Bindings.GetValueOrDefault(pad.Value));
+                var entry=raw==null?null:JsonSerializer.Deserialize<Integration>(raw);
+                return entry!=null&&data.Extensions.Contains(entry.Provider)?entry:null;
+            })??throw new Exception("PC에서 플러그인을 연결하거나 활성화하세요.");
+            if(!busyPlugins.TryAdd(pad.Value,true))throw new Exception("플러그인 실행 중");
+            _=Task.Run(async ()=>{
+                try{var msg=await plug.Invoke(data,ct);Done();Trace(plug.Provider+" · 완료");if(msg!="")dash.Messages.Enqueue(msg);}
+                catch(Exception ex){string msg=plug.Provider+" · "+(ex.GetType()==typeof(Exception)?ex.Message:"실행 실패 · 설정 확인");Trace(msg);dash.Messages.Enqueue(msg);}
+                finally{busyPlugins.TryRemove(pad.Value,out _);}
+            });
+            return "플러그인 실행 시작";
+        }
         if(pad.Kind=="cancel"){CancelSequence();return "매크로 중지";}
         if(pad.Kind=="timer"){
             if(!timers.TryRemove(pad.Id,out _))timers[pad.Id]=Environment.TickCount64+Duration(pad)*1000L;
@@ -79,6 +94,8 @@ internal sealed partial class Bridge(Studio data) {
     public string Fingerprint=>identity?.Fingerprint??"";
     public string Qr=>FlowDeckQr.CreatePayload($"{data.Address}:{data.Port}",Fingerprint,token);
     public bool Running=>host!=null;
+    public bool LocalOnly {get;private set;}
+    public bool HasAddress()=>System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces().Any(n=>n.OperationalStatus==System.Net.NetworkInformation.OperationalStatus.Up&&n.GetIPProperties().UnicastAddresses.Any(x=>x.Address.ToString()==data.Address));
     public void Rotate()=>token=store.IssueToken();
     public event Action? Moved;
     public void Apply(string page=""){
@@ -90,7 +107,12 @@ internal sealed partial class Bridge(Studio data) {
         identity??=store.LoadOrCreateIdentity();token=store.LoadToken()??store.IssueToken();
         var b=WebApplication.CreateSlimBuilder(new WebApplicationOptions{Args=[]});
         b.Logging.ClearProviders();
-        b.WebHost.ConfigureKestrel(o=>o.Listen(IPAddress.Parse(data.Address),data.Port,l=>l.UseHttps(identity.Certificate)));
+        bool dual=data.Address!="127.0.0.1"&&data.UsbFallback;
+        LocalOnly=dual&&!HasAddress();
+        b.WebHost.ConfigureKestrel(o=>{
+            if(!LocalOnly)o.Listen(IPAddress.Parse(data.Address),data.Port,l=>l.UseHttps(identity.Certificate));
+            if(dual)o.Listen(IPAddress.Loopback,data.Port,l=>l.UseHttps(identity.Certificate));
+        });
         var app=b.Build();app.UseWebSockets();app.MapGet("/deck",Handle);
         try{await app.StartAsync();host=app;}catch{await app.DisposeAsync();throw;}
     }
@@ -162,12 +184,12 @@ internal sealed partial class Bridge(Studio data) {
                 if(match!=null)Apply(match);
             }
             if(count%2==0 && count!=0){
-                try{metrics=devices.Metrics();}catch{}
+                if(count%6==0||Ui(()=>Current().Keys.Any(k=>k.Kind is "stats" or "gpu" or "network" or "disk" or "uptime")))try{metrics=devices.Metrics();}catch{}
                 try{media=await devices.Now().WaitAsync(TimeSpan.FromSeconds(2),ct);}catch{}
 
             }
             try{mixer=AudioCenter.Sessions();}catch{mixer=[];}
-            try{outputs=AudioCenter.Outputs();}catch{outputs=[];}
+            if(count%4==0)try{outputs=AudioCenter.Outputs();}catch{outputs=[];}
             if(lastOutput!=data.AutoOutput){lastOutput=data.AutoOutput;wasPresent=outputs.Any(o=>o.id==lastOutput);}
             bool present=outputs.Any(o=>o.id==lastOutput);
             if(!wasPresent&&present&&lastOutput!="")try{AudioCenter.SelectOutput(lastOutput);}catch{}
@@ -182,15 +204,16 @@ internal sealed partial class Bridge(Studio data) {
             devices.Audio.ReadMute(0,out var silent);
             var keys=Ui(()=>Current().Keys.ToArray());
             var active=new List<string>();var focused=new List<string>();
+            var appStates=new Dictionary<string,(bool running,bool focused,IntPtr handle)>(StringComparer.OrdinalIgnoreCase);
             foreach(var k in keys.Where(k=>k.Kind=="launch")){
-                var state=AppWindows.Find(k.Value);
+                var state=appStates.TryGetValue(k.Value,out var cached)?cached:appStates[k.Value]=AppWindows.Find(k.Value);
                 if(state.running)active.Add(k.Id);
                 if(state.focused)focused.Add(k.Id);
             }
             var obs=recording.Read(keys.Any(k=>k.Kind=="obs"),data.ObsSecret);
             var switched=keys.Where(k=>k.Alternate!=""&&toggles.GetValueOrDefault(k.Id)).Select(k=>k.Id).ToArray();
             while(dash.Messages.TryDequeue(out var note))await Send(ws,new{v=1,type="ack",ok=true,id=0,result=note},ct);
-            await Send(ws,new{v=1,type="state",studio=true,jobs=jobs.Count(j=>j.state=="작업 중"),alerts=jobs.Count(j=>j.state is "승인 대기" or "오류"),clocks=Clocks(keys),lit=keys.Where(k=>lights.GetValueOrDefault(k.Id)).Select(k=>k.Id).ToArray(),sequence=sequence!=null,volume,micMuted,playing,focus=false,usage=Usage.Snapshot,metrics,locked=Locked&&data.ClockOnLock,tempLimit=data.TemperatureLimit,quotaLimit=data.QuotaLimit,tools=dash.States(keys),media,mixer,outputs,presets,active,focused,switched,silent,obs,caps=Ui(()=>AppWindows.Caps),preview=Preview},ct);
+            await Send(ws,new{v=1,type="state",probe=count%5==0?Environment.TickCount64:0,studio=true,jobs=jobs.Count(j=>j.state=="작업 중"),alerts=jobs.Count(j=>j.state is "승인 대기" or "오류" or "응답 지연"),clocks=Clocks(keys),lit=keys.Where(k=>lights.GetValueOrDefault(k.Id)).Select(k=>k.Id).ToArray(),sequence=sequence!=null,volume,micMuted,playing,focus=false,usage=Usage.Snapshot,metrics,locked=Locked&&data.ClockOnLock,tempLimit=data.TemperatureLimit,quotaLimit=data.QuotaLimit,tools=dash.States(keys),media,mixer,outputs,presets,active,focused,switched,silent,obs,caps=Ui(()=>AppWindows.Caps),preview=Preview},ct);
             count++;await Task.Delay(550,ct);
         }
     }
@@ -202,16 +225,22 @@ internal sealed partial class Bridge(Studio data) {
         using var session=CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted);
         var ct=session.Token;
         using var stream=new StreamRequest();
-        Task? live=null,push=null,levels=null,monitor=null;
+        Task? listen=null,live=null,push=null,levels=null,monitor=null;
         try{
             session.CancelAfter(6000);
             using var hello=await Receive(ws,ct);
             if(hello.RootElement.GetProperty("type").GetString()!="hello" || !hello.RootElement.TryGetProperty("studio",out _))return;
             session.CancelAfter(Timeout.Infinite);
-            Interlocked.Exchange(ref client,ws)?.Abort();
+            var previous=Interlocked.Exchange(ref client,ws);
+            Route=context.Connection.LocalIpAddress?.Equals(IPAddress.Loopback)==true?"ADB · 루프백":"Wi-Fi · LAN";Ping=0;
+            Trace(Route+" 연결");
+            var instance=hello.RootElement.TryGetProperty("instance",out var nonce)&&Guid.TryParse(nonce.GetString(),out var g)?g:Guid.NewGuid();
+            if(previous!=null&&!data.RestoreStreams)Revoke();
+            previous?.Abort();
             dirty=true;
             if(hello.RootElement.TryGetProperty("v2",out _)){
                 stream.Avc=hello.RootElement.TryGetProperty("avc",out _);
+                listen=Task.Run(()=>Listen(ws,stream,ct),ct);
                 live=Task.Run(()=>StreamLoop(ws,stream,ct),ct);
                 _=live.ContinueWith(_=>ws.Abort(),TaskContinuationOptions.OnlyOnFaulted);
             }
@@ -230,17 +259,22 @@ internal sealed partial class Bridge(Studio data) {
                     Interlocked.Exchange(ref Frame,m.GetProperty("jpeg").GetString());continue;
                 }
                 if(m.GetProperty("type").GetString()!="action")continue;
-                var id=m.GetProperty("id").GetInt64();if(id<=last)continue;last=id;
+                var id=m.GetProperty("id").GetInt64();if(client!=ws)break;
+                if(id<=last||!Remember(instance,id)){Interlocked.Increment(ref Duplicates);continue;}last=id;
                 var a=m.GetProperty("action").GetString();var v=m.GetProperty("value").GetString()??"";
                 string? error=null;string result="";
                 try{
                     switch(a){
+                        case "echo":
+                            if(long.TryParse(v,out var sent)&&Environment.TickCount64-sent is >=0 and <60000)Ping=(int)Math.Max(1,Environment.TickCount64-sent);
+                            break;
                         case "videoAck":stream.Report(v);break;
                         case "videoFail":stream.Failed.TryAdd(v,true);break;
-                        case "display":stream.Release();stream.Visible=null;stream.Page=v;stream.Zoom="";break;
-                        case "zoom":stream.Release();stream.Visible=null;stream.Zoom=v;break;
+                        case "listen":stream.Listen=AllowAudio&&v!=""&&v==stream.Zoom;break;
+                        case "display":stream.Listen=false;stream.Release();stream.Visible=null;stream.Page=v;stream.Zoom="";break;
+                        case "zoom":stream.Listen=false;stream.Release();stream.Visible=null;stream.Zoom=v;break;
                         case "pointer":Pointer(stream,v);break;
-                        case "focusAgent":result=FocusAgent(v);break;
+                        case "focusAgent":result=await FocusAgent(v,ct);break;
                         case "cycle":result=await Execute(cmd,a,v,ct);break;
                         case "cancel":CancelSequence();result="매크로 중지";break;
                         case "battery":
@@ -282,12 +316,18 @@ internal sealed partial class Bridge(Studio data) {
                         default:throw new Exception("알 수 없는 동작입니다.");
                     }
                 }catch(Exception ex){error=ex.Message;}
+                if(a is "run" or "hold" or "double" or "left" or "right" or "up" or "down" or "cycle" or "project" or "cancel"||error!=null){
+                    var label=Ui(()=>Lookup(v.Split(':')[0])?.Name)??a;
+                    Trace(label+" · "+(error==null?"요청 성공":"실패 · "+error));
+                }
                 await Send(ws,new {v=1,type="ack",id,ok=error==null,error,result},ct);
             }
         }catch(Exception ex){Debug.WriteLine(ex.Message);}
         finally{
             session.Cancel();stream.Release();
+            if(!data.RestoreStreams&&client==ws)Revoke();
             Interlocked.CompareExchange(ref client,null,ws);
+            if(listen!=null)try{await listen;}catch{}
             if(live!=null)try{await live;}catch{}
             if(push!=null)try{await push;}catch{}
             if(monitor!=null)try{await monitor;}catch{}

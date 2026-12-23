@@ -10,8 +10,8 @@ android {
         applicationId 'dev.flow.deck'
         minSdk 26
         targetSdk 35
-        versionCode 26
-        versionName '2.6.0'
+        versionCode 37
+        versionName '3.7.0'
     }
     buildFeatures { compose true }
     compileOptions {

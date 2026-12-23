@@ -31,7 +31,7 @@ internal sealed partial class Shell{
             foreach(var p in data.Pages.Where(p=>p.Folder==folder)){
                 var b=Btn("",()=>{page=p;chosen=p.Keys.FirstOrDefault()?.Id??"";data.Active=p.Id;Refresh();Commit();server.Apply(p.Id);});
                 b.Content=Row(Symbol(folder?"folder":"code",16,p==page?Blue:Sub),Txt("   "+p.Name,14,p==page?Blue:Ink,true));
-                b.HorizontalContentAlignment=HorizontalAlignment.Left;b.Background=p==page?B("#E8EDFF"):White;b.BorderBrush=b.Background;b.Padding=new Thickness(10,6,6,6);
+                b.HorizontalContentAlignment=HorizontalAlignment.Left;b.Background=p==page?B(data.Dark?"#203F65":"#E8EDFF"):White;b.BorderBrush=b.Background;b.Padding=new Thickness(10,6,6,6);
                 EnableTransfer(b,p);nav.Children.Add(b);
             }
         }
@@ -64,7 +64,7 @@ internal sealed partial class Shell{
             if(k.Kind=="volume")stack.Children.Add(new ProgressBar{Value=65,Height=6,Foreground=Blue,Margin=new Thickness(12,12,12,0)});
             if(k.Kind=="key"){var hint=Txt(k.Value,11,Sub);hint.TextAlignment=TextAlignment.Center;stack.Children.Add(hint);}
             var tile=new Border{CornerRadius=new CornerRadius(k.Radius>0?k.Radius:16),Margin=new Thickness(5),BorderThickness=new Thickness(selected?2.5:1),BorderBrush=selected?Blue:White,
-                Background=new LinearGradientBrush(System.Windows.Media.Colors.White,Color.FromRgb(242,245,255),70),Child=new Viewbox{Stretch=Stretch.Uniform,StretchDirection=StretchDirection.DownOnly,Child=stack,Margin=new Thickness(4)},Cursor=Cursors.Hand,ClipToBounds=true,
+                Background=new LinearGradientBrush(data.Dark?Color.FromRgb(45,58,83):System.Windows.Media.Colors.White,data.Dark?Color.FromRgb(30,41,65):Color.FromRgb(242,245,255),70),Child=new Viewbox{Stretch=Stretch.Uniform,StretchDirection=StretchDirection.DownOnly,Child=stack,Margin=new Thickness(4)},Cursor=Cursors.Hand,ClipToBounds=true,
                 Effect=new System.Windows.Media.Effects.DropShadowEffect{BlurRadius=10,ShadowDepth=3,Opacity=.13*Math.Clamp(k.Shade,0,200)/100d,Color=Color.FromRgb(59,73,136)}};
             Point start=new();
             tile.MouseLeftButtonDown+=(_,e)=>{start=e.GetPosition(board);grab=e.GetPosition(tile);tile.CaptureMouse();};
@@ -86,6 +86,7 @@ internal sealed partial class Shell{
     }
     void BoardDrop(object sender,DragEventArgs e){
         var pos=e.GetPosition(board);int x=(int)(pos.X*page.Columns/board.ActualWidth),y=(int)(pos.Y*page.Rows/board.ActualHeight);
+        if(e.Data.GetData("FlowDeckApp") is string exe&&Apps.Valid(exe)){Register(exe,false,x,y);return;}
         if(e.Data.GetData(DataFormats.FileDrop) is string[] files && files.Length>0){Register(files[0],false,x,y);return;}
         if(e.Data.GetData("FlowDeck") is string id && (page.Style.Free?page.Place(id,(pos.X-grab.X-(page.Style.Gap>0?page.Style.Gap/2d:5))*page.Columns/board.ActualWidth,(pos.Y-grab.Y-(page.Style.Gap>0?page.Style.Gap/2d:5))*page.Rows/board.ActualHeight):page.Move(id,x,y))){chosen=id;Commit();Refresh();}
         else Note("빈칸 또는 같은 크기의 버튼으로 옮겨 주세요.");
@@ -120,7 +121,7 @@ internal sealed partial class Shell{
     void Delete(){if(Current is {} k){page.Keys.RemoveAll(t=>t.Id==k.Id||multi.Contains(t.Id));multi.Clear();CleanLinks();chosen="";Commit();Refresh();}}
     Window Popup(string caption,int width,int height){
         var w=new Window{Title=caption,Owner=this,WindowStartupLocation=WindowStartupLocation.CenterOwner,Width=width,Height=Math.Min(height,SystemParameters.WorkArea.Height),
-            Resources=Resources,Background=B("#F5F7FE"),FontFamily=FontFamily,FontSize=14};
+            Resources=Resources,Foreground=Ink,Background=B(data.Dark?"#111A2A":"#F5F7FE"),FontFamily=FontFamily,FontSize=14};
         w.PreviewKeyDown+=(_,e)=>{if(e.Key==Key.Escape)w.Close();};return w;
     }
     void Register(string path,bool change,int x=-1,int y=-1){

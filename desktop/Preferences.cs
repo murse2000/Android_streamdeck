@@ -23,7 +23,7 @@ internal sealed record DeckBackup(int Format,List<Page> Pages,string Active,bool
                 if(!Guid.TryParseExact(k.Id,"N",out _)||!ids.Add(k.Id)||k.W is <1 or >8||k.H is <1 or >4||k.X>7||k.Y>3||!p.Fits(k)
                     ||k.Name==null||k.Kind==null||k.Value==null||k.Icon==null||k.Tone==null||k.DoubleTap==null||k.Hold==null||k.Alternate==null||
                     k.Projects?.Any(s=>string.IsNullOrWhiteSpace(s)||!Path.IsPathFullyQualified(s))==true)throw new InvalidDataException();
-                if(k.Radius is <0 or >38||k.Shade is <0 or >200||k.Speed is <50 or >200||k.Cycle?.Length>8||k.Fps is not (0 or 5 or 10 or 15 or 30))throw new InvalidDataException();
+                if(k.Radius is <0 or >38||k.Shade is <0 or >200||k.Speed is <50 or >200||k.Cycle?.Length>8||k.Fps is not (0 or 5 or 10 or 15 or 30 or 60))throw new InvalidDataException();
                 if(k.Side is <0 or >2||k.Align is <0 or >2||k.Fx is <0 or >8||k.Fy is <0 or >4)throw new InvalidDataException();
                 if(k.Image.Length==0)continue;
                 if(k.Image.Length>450000)throw new InvalidDataException();
@@ -104,6 +104,13 @@ internal sealed partial class Shell {
             }catch{auto.IsChecked=auto.IsChecked!=true;MessageBox.Show(w,"자동 시작 설정을 저장하지 못했습니다.");}
         };
         panel.Children.Add(auto);
+        var updates=new CheckBox{Content="GitHub 새 버전 자동 확인 · 설치 전 알림",IsChecked=data.CheckUpdates,Margin=new Thickness(0,6,0,6)};
+        updates.Click+=(_,_)=>{data.CheckUpdates=updates.IsChecked==true;data.Save();};panel.Children.Add(updates);
+        panel.Children.Add(Btn("지금 Windows 업데이트 확인",()=>{_=UpdateDesktop(true);}));
+        var restore=new CheckBox{Content="재연결 시 기존 공유 복원 · PC 앱 실행 중에만",IsChecked=data.RestoreStreams,Margin=new Thickness(0,6,0,6)};
+        restore.Click+=(_,_)=>{data.RestoreStreams=restore.IsChecked==true;data.Save();};panel.Children.Add(restore);
+        var audio=new CheckBox{Content="태블릿에서 PC 전체 출력 소리 재생 허용 · 잠금 시 해제",IsChecked=server.AllowAudio,Margin=new Thickness(0,6,0,12)};
+        audio.Click+=(_,_)=>server.AllowAudio=audio.IsChecked==true&&!server.Locked;panel.Children.Add(audio);
         var box=new StackPanel();
         box.Children.Add(Txt("프로필 백업 및 복원",17,Ink,true));
         var help=Txt("아이콘과 매크로, 입력 문구 및 로컬 경로가 포함됩니다. 연결 정보와 AI 인증 키는 제외됩니다. 신뢰하는 백업만 복원하세요.",13,Sub);
@@ -128,6 +135,7 @@ internal sealed partial class Shell {
                 server.ResetLayout();RememberEdit();Refresh();Note("프로필을 복원했습니다.");w.Close();
             }catch{MessageBox.Show(w,"백업 형식이나 파일 접근 권한을 확인하세요.");}
         })));
+        box.Children.Add(Btn("버전별 자동 백업 복원",()=>HistoryDialog(w)));
         box.Children.Add(Btn("자동 백업 폴더 열기",()=>{
             var path=Path.Combine(Studio.Root,"Backups");Directory.CreateDirectory(path);Commands.Open(path);
         }));

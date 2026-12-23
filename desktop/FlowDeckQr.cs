@@ -10,7 +10,9 @@ namespace FlowDeck;
 /// </summary>
 internal static class FlowDeckQr
 {
-    internal const string AndroidInstallUrl = "https://github.com/murse2000/Android_streamdeck/releases/latest";
+    internal static string ReleaseTag => "v" + typeof(FlowDeckQr).Assembly.GetName().Version!.ToString(3);
+    internal static string AndroidInstallUrl =>
+        $"https://github.com/murse2000/Android_streamdeck/releases/download/{ReleaseTag}/FlowDeck-{ReleaseTag}.apk";
     private static readonly Regex AddressPattern = new("^[a-zA-Z0-9.-]+:[0-9]{1,5}$", RegexOptions.CultureInvariant);
     private static readonly Regex PinPattern = new("^[a-f0-9]{64}$", RegexOptions.CultureInvariant);
 

@@ -2,7 +2,9 @@ package dev.flow.deck
 
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.*
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.*
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.*
 import androidx.compose.material3.*
@@ -42,6 +44,10 @@ val liveKinds=setOf("screen","camera","tail","agents")
     var right by remember(large){mutableStateOf(false)}
     var full by remember(large){mutableStateOf(false)}
     var wheel by remember(large){mutableStateOf(false)}
+    var sound by remember(large,online,frame?.optBoolean("canListen")){mutableStateOf(false)}
+    var scaleFactor by remember(large){mutableFloatStateOf(1f)}
+    var pan by remember(large){mutableStateOf(Offset.Zero)}
+    var navigate by remember(large){mutableStateOf(false)}
     val pulse=if(p.kind=="agents")Completion(link,frame) else false
     val avc=online&&frame?.optBoolean("avc")==true
     val control=frame?.optBoolean("control")==true
@@ -50,10 +56,13 @@ val liveKinds=setOf("screen","camera","tail","agents")
             if(!big||!full)Row(verticalAlignment=Alignment.CenterVertically){
                 Text(p.tile.name,Modifier.weight(1f),fontWeight=FontWeight.Bold,fontSize=if(big)21.sp else 15.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
                 if(big){
-                    if(avc)Text((if(frame?.optBoolean("gpu")==true)"GPU" else "CPU")+" · "+frame?.optInt("actual")+" FPS",fontSize=13.sp)
+                    if(avc)Text((if(frame?.optBoolean("wgc")==true)"WGC " else "")+(if(frame?.optBoolean("gpu")==true)"GPU" else "CPU")+" · "+frame?.optInt("actual")+" FPS\n"+frame?.optInt("rtt")+" ms RTT · "+frame?.optInt("kbps")+" kbps",fontSize=11.sp,lineHeight=14.sp)
+                    if(p.kind=="screen"&&frame?.optBoolean("canListen")==true)TextButton({sound=!sound}){Text(if(sound)"소리 끄기" else "소리 켜기")}
+                    if(control)TextButton({navigate=!navigate}){Text(if(navigate)"마우스" else "확대 이동")}
+                    if(scaleFactor>1f)TextButton({scaleFactor=1f;pan=Offset.Zero}){Text("1×")}
                     if(p.kind=="screen")TextButton({full=true}){Text("전체 화면")}
-                    if(control)TextButton({wheel=!wheel}){Text(if(wheel)"휠 모드" else "드래그")}
-                    if(control)TextButton({right=!right}){Text(if(right)"우클릭" else "좌클릭")}
+                    if(control&&!navigate)TextButton({wheel=!wheel}){Text(if(wheel)"휠 모드" else "드래그")}
+                    if(control&&!navigate)TextButton({right=!right}){Text(if(right)"우클릭" else "좌클릭")}
                     TextButton({large=false}){Text("닫기")}
                 }else Text("↗",color=blue)
             }
@@ -61,12 +70,18 @@ val liveKinds=setOf("screen","camera","tail","agents")
             val progress=frame?.optInt("progress",-1)?:-1
             val img=picture
             if(avc||img!=null&&jpeg.isNotEmpty()){
-                BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(),contentAlignment=Alignment.Center){
+                BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().clipToBounds(),contentAlignment=Alignment.Center){
                     val w=if(avc)frame!!.optInt("w").coerceIn(16,1280) else img!!.width
                     val h=if(avc)frame!!.optInt("h").coerceIn(16,1280) else img!!.height
                     val scale=minOf(maxWidth.value/w,maxHeight.value/h)
-                    val input=if(!big)Modifier else Modifier.mouseInput(link,p.id,control,right,wheel){full=!full}
-                    val bounds=Modifier.size((w*scale).dp,(h*scale).dp).clip(RoundedCornerShape(if(full)0.dp else 10.dp)).then(input)
+                    val input=if(!big)Modifier else if(control&&!navigate)Modifier.mouseInput(link,p.id,true,right,wheel){full=!full}
+                    else Modifier.pointerInput(w,h){detectTransformGestures{_,delta,factor,_->
+                        val z=(scaleFactor*factor).coerceIn(1f,5f)
+                        val x=size.width*(z-1)/2;val y=size.height*(z-1)/2
+                        pan=Offset((pan.x+delta.x).coerceIn(-x,x),(pan.y+delta.y).coerceIn(-y,y))
+                        scaleFactor=z
+                    }}.pointerInput(p.id){detectTapGestures(onDoubleTap={full=!full})}
+                    val bounds=Modifier.size((w*scale).dp,(h*scale).dp).graphicsLayer{if(big){scaleX=scaleFactor;scaleY=scaleFactor;translationX=pan.x;translationY=pan.y}}.clip(RoundedCornerShape(if(full)0.dp else 10.dp)).then(input)
                     if(avc){if(big==large)Movie(link,p.id,w,h,bounds)}
                     else Image(img!!,p.tile.name,bounds)
                 }
@@ -83,14 +98,17 @@ val liveKinds=setOf("screen","camera","tail","agents")
                     if(big)Text("Flow Deck Desktop에서 이 버튼을 선택하고 공유할 대상을 지정하세요.",Modifier.padding(12.dp),fontSize=15.sp)
                 }
             }else if(p.kind=="agents"&&big&&frame!=null){
-                AgentList(frame,p,link)
+                ActivityPanel(frame,p,link)
             }else if(p.kind=="agents"&&text.contains("\n")){
                 val lines=text.lines()
-                if(p.w==1&&!big)Text(lines.count{it.contains("작업 중")}.toString()+" 작업 중",fontSize=13.sp)
+                if(p.w==1&&!big){
+                    if(text.contains("승인 대기"))Text("승인 대기",fontSize=13.sp,color=coral,fontWeight=FontWeight.Bold)
+                    else Text(lines.count{it.contains("작업 중")}.toString()+" 작업 중",fontSize=13.sp)
+                }
                 else lines.forEach{line->
                     val running=line.contains("작업 중")
-                    val color=when{running->green;line.contains("오류")->coral;line.contains("완료")->blue;else->ink.copy(.35f)}
-                    Row(Modifier.weight(1f).fillMaxWidth().padding(vertical=3.dp).clip(RoundedCornerShape(15.dp)).background(glassTint.copy(.32f)).padding(horizontal=9.dp),verticalAlignment=Alignment.CenterVertically){
+                    val color=when{running->green;line.contains("오류")||line.contains("승인 대기")||line.contains("응답 지연")->coral;line.contains("완료")->blue;else->ink.copy(.35f)}
+                    Row(Modifier.weight(1f).fillMaxWidth().padding(vertical=3.dp).clip(RoundedCornerShape(15.dp)).background(if(line.contains("승인 대기"))coral.copy(.2f) else glassTint.copy(.32f)).padding(horizontal=9.dp),verticalAlignment=Alignment.CenterVertically){
                         Box(Modifier.size(8.dp).background(color,CircleShape))
                         Text(line.substringBefore("     "),Modifier.padding(start=7.dp).weight(1f),fontWeight=FontWeight.SemiBold,fontSize=if(big)20.sp else 14.sp,maxLines=1)
                         Text(line.substringAfter("     "),fontWeight=if(running)FontWeight.SemiBold else FontWeight.Normal,fontSize=if(big)18.sp else 12.sp,maxLines=1,color=ink.copy(.8f))
@@ -115,6 +133,10 @@ val liveKinds=setOf("screen","camera","tail","agents")
         DisposableEffect(p.id){
             link.send("zoom",p.id){}
             onDispose{if(link.online)link.send("zoom",""){}}
+        }
+        DisposableEffect(sound){
+            if(sound){link.playback.start();link.send("listen",p.id){}}
+            onDispose{if(sound||p.kind=="screen"){link.playback.stop();if(link.online)link.send("listen",""){} }}
         }
         Dialog({if(full)full=false else large=false},properties=DialogProperties(usePlatformDefaultWidth=false)){
             Box(Modifier.fillMaxSize(if(full)1f else .94f).clip(RoundedCornerShape(if(full)0.dp else 28.dp)).background(glassTint)){Content(true)}
