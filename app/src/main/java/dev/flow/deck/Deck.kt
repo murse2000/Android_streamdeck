@@ -33,7 +33,7 @@ fun validIconImage(image:String):Boolean{
 }
 
 data class Tile(val name:String,val icon:String,val kind:String,val value:String="",val span:Int=1,val image:String="",val repeatMs:Int=0,val tone:Int=0) {
-    val repeatable get()=kind=="key" || (kind=="transport" && value in listOf("up","down","next","prev"))
+    val repeatable get()=kind=="run" || kind=="key" || (kind=="transport" && value in listOf("up","down","next","prev"))
     fun localJson()=json().put("repeatMs",repeatMs).put("tone",tone)
     fun json():JSONObject{
         val o=JSONObject().put("name",name).put("icon",icon).put("kind",kind).put("value",value).put("span",span)

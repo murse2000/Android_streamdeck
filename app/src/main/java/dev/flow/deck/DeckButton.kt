@@ -20,9 +20,11 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.*
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable fun DeckButton(
     tile:Tile, link:Link, edit:Boolean, moving:Boolean, enabled:Boolean,
-    modify:()->Unit, send:(String,String,(Boolean)->Unit)->Unit
+    modify:()->Unit, send:(String,String,(Boolean)->Unit)->Unit,
+    twice:Boolean=false,longTap:Boolean=false
 ) {
     val source=remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
@@ -53,6 +55,11 @@ import kotlinx.coroutines.*
     val input=when {
         widget && !edit -> Modifier
         !enabled && !edit -> Modifier
+        !edit && !repeat && (twice || longTap) -> Modifier.combinedClickable(
+            interactionSource=source,indication=LocalIndication.current,
+            onDoubleClick=if(twice) {{trigger("double",tile.value)}} else null,
+            onLongClick=if(longTap) {{haptic.performHapticFeedback(HapticFeedbackType.LongPress);trigger("hold",tile.value)}} else null,
+            onClick={tap()})
         !repeat -> Modifier.clickable(source,LocalIndication.current){tap()}
         else -> Modifier.semantics { onClick { tap();true } }
             .pointerInput(tile,link.online,enabled){
@@ -90,6 +97,7 @@ import kotlinx.coroutines.*
         if(!edit && result!=null){
             val color=if(result==true) Color(0xff0cbd85) else Color(0xffff5366)
             Box(Modifier.matchParentSize().border(3.dp,color,RoundedCornerShape(LocalStyle.current.radius.dp)))
+            Icon(if(result==true) Icons.Rounded.CheckCircle else Icons.Rounded.Error,null,Modifier.align(Alignment.BottomEnd).padding(9.dp).size(20.dp),tint=color)
         }
     }
 }

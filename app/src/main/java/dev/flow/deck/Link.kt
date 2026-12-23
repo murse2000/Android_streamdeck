@@ -51,6 +51,11 @@ fun parseQrPayload(text:String?):Endpoint? {
 }
 
 // The fingerprint comes from the PC display, never from the network.
+internal fun authenticationFailed(error:Throwable, code:Int?):Boolean =
+    code==401 || code==403 || generateSequence(error){it.cause}.take(12).any {
+        it is CertificateException || it is SSLPeerUnverifiedException
+    }
+
 private class Pinned(val pin:String):X509TrustManager {
     override fun getAcceptedIssuers()=emptyArray<X509Certificate>()
     override fun checkClientTrusted(chain:Array<X509Certificate>,type:String):Unit=throw CertificateException()
@@ -63,6 +68,14 @@ private class Pinned(val pin:String):X509TrustManager {
 }
 
 class Link(val notice:(String)->Unit) {
+    var brightness by mutableFloatStateOf(-1f)
+    val live=mutableStateMapOf<String,JSONObject>()
+    var board by mutableStateOf<Board?>(null)
+    var speakerPeak by mutableIntStateOf(-1)
+    var micPeak by mutableIntStateOf(-1)
+    var battery by mutableStateOf("")
+    var panel by mutableStateOf(JSONObject())
+    var state by mutableStateOf(JSONObject())
     var offer by mutableStateOf<LayoutOffer?>(null)
     var status by mutableStateOf("체험 모드")
     var online by mutableStateOf(false)
@@ -72,7 +85,8 @@ class Link(val notice:(String)->Unit) {
     var focus by mutableStateOf(false)
     var usage by mutableStateOf(emptyList<Service>())
     private val main=Handler(Looper.getMainLooper())
-    private var socket:WebSocket?=null
+    val players=java.util.concurrent.ConcurrentHashMap<String,AvcPlayer>()
+    @Volatile private var socket:WebSocket?=null
     private var id=0L
     private val pending=mutableMapOf<Long,(Boolean)->Unit>()
     private fun cancelPending(){
@@ -83,6 +97,11 @@ class Link(val notice:(String)->Unit) {
     private var delay=1000L
     private var client:OkHttpClient?=null
 
+    fun previewFrame(jpeg:String){
+        val ws=socket?:return
+        if(online && state.optBoolean("preview") && jpeg.length<480000 && ws.queueSize()==0L)
+            ws.send(JSONObject().put("type","preview").put("jpeg",jpeg).toString())
+    }
     fun stop() {
         main.removeCallbacksAndMessages(null)
         cancelPending()
@@ -95,6 +114,9 @@ class Link(val notice:(String)->Unit) {
     }
     fun start(e:Endpoint) {
         stop()
+        speakerPeak=-1;micPeak=-1
+        live.clear();board=null
+        state=JSONObject()
         usage=emptyList()
         if(!e.valid()) { status="체험 모드";return }
         val trust=Pinned(e.pin)
@@ -111,17 +133,35 @@ class Link(val notice:(String)->Unit) {
         val req=Request.Builder().url("wss://${e.address}/deck").header("Authorization","Bearer ${e.token}").build()
         val listener=object:WebSocketListener(){
             override fun onOpen(ws:WebSocket,response:Response) {
-                ws.send("""{"v":1,"type":"hello","client":"android"}""")
+                ws.send("""{"v":1,"type":"hello","client":"android","studio":1,"audio":1,"v2":1,"avc":1}""")
             }
-            override fun onMessage(ws:WebSocket,text:String) {
-                if(text.length>65536) { ws.cancel();return }
+            var lastAck=0L
+            override fun onMessage(ws:WebSocket,bytes:okio.ByteString){
+                if(socket!==ws||bytes.size !in 45..2097192)return
+                val data=bytes.toByteArray()
+                val key=String(data,0,32,Charsets.US_ASCII)
+                players[key]?.frame(data)
+                val now=android.os.SystemClock.elapsedRealtime()
+                if(now-lastAck>900){
+                    lastAck=now
+                    val tick=java.nio.ByteBuffer.wrap(data,32,8).order(java.nio.ByteOrder.LITTLE_ENDIAN).long
+                    main.post{if(socket===ws&&online)send("videoAck",tick.toString()){}}
+                }
+            }
+            override fun onMessage(ws:WebSocket,text:String)  {
+                if(text.length>18000000) { ws.cancel();return }
                 main.post {
                     if(ws!==socket) return@post
                     runCatching {
                         val m=JSONObject(text)
                         require(m.getInt("v")==1)
                         when(m.getString("type")){
+                            "panel" -> panel=m
+                            "peaks" -> { speakerPeak=m.optInt("speaker",-1);micPeak=m.optInt("mic",-1) }
+                            "board" -> { val next=parseBoard(m);if(board?.id!=next.id)live.clear();board=next }
+                            "live" -> if(board?.id==m.optString("page")) live[m.getString("id")]=m
                             "state" -> {
+                                if(m.optBoolean("studio")) state=m
                                 volume=m.getInt("volume").coerceIn(0,100)
                                 muted=m.getBoolean("micMuted")
                                 playing=m.getBoolean("playing")
@@ -139,6 +179,7 @@ class Link(val notice:(String)->Unit) {
                                 val ok=m.getBoolean("ok")
                                 pending.remove(m.getLong("id"))?.invoke(ok)
                                 if(!ok) notice(m.optString("error","실행 실패").take(100))
+                                else m.optString("result").takeIf{it.isNotBlank()}?.let{notice(it.take(180))}
                             }
                         }
                     }.onFailure { status="응답 오류";ws.cancel() }
@@ -147,11 +188,11 @@ class Link(val notice:(String)->Unit) {
             override fun onClosing(ws:WebSocket,code:Int,reason:String) { ws.close(1000,null) }
             override fun onClosed(ws:WebSocket,code:Int,reason:String)=lost(ws,false)
             override fun onFailure(ws:WebSocket,t:Throwable,response:Response?)=lost(ws,
-                t is SSLException || response?.code in listOf(401,403))
+                authenticationFailed(t,response?.code))
             fun lost(ws:WebSocket,auth:Boolean) {
                 main.post {
                     if(socket!==ws) return@post
-                    online=false
+                    online=false;live.clear()
                     cancelPending()
                     offer=null
                     socket=null
@@ -169,7 +210,7 @@ class Link(val notice:(String)->Unit) {
         main.postDelayed({if(ws===socket && !online) ws.cancel()},12000)
     }
     fun publish(profile:Int,tiles:List<Tile>) {
-        if(online) socket?.send(JSONObject().put("v",1).put("type","layout")
+        if(online && board==null) socket?.send(JSONObject().put("v",1).put("type","layout")
             .put("profile",profile).put("tiles",JSONArray(tiles.map{it.json()})).toString())
     }
     fun send(action:String,value:String,result:(Boolean)->Unit) {
@@ -182,6 +223,6 @@ class Link(val notice:(String)->Unit) {
         }
         val request=id
         pending[request]=result
-        main.postDelayed({ pending.remove(request)?.invoke(false) },4000)
+        main.postDelayed({ pending.remove(request)?.invoke(false) },if(action in listOf("run","double","hold","project","panel","pick")) 150000L else 4000L)
     }
 }

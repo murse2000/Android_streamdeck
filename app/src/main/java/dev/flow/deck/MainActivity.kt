@@ -54,7 +54,7 @@ class MainActivity:ComponentActivity(){
     private fun brightness(reduce:Boolean){
         if(dim==reduce) return
         dim=reduce
-        window.attributes=window.attributes.apply {screenBrightness=if(reduce) .06f else -1f}
+        window.attributes=window.attributes.apply {screenBrightness=if(reduce) .06f else if(active)link.brightness else -1f}
     }
     override fun onUserInteraction(){
         super.onUserInteraction()
@@ -93,13 +93,13 @@ class MainActivity:ComponentActivity(){
                 launch { while(isActive){updates.check();delay(3600000)} }
                 while(isActive){
                     val minutes=options.minutes
-                    brightness(minutes>0 && SystemClock.elapsedRealtime()-lastInput>=minutes*60000L)
+                    brightness((minutes>0 && SystemClock.elapsedRealtime()-lastInput>=minutes*60000L) || (options.standby && endpoint.valid() && (!link.online || link.state.optBoolean("locked")) && SystemClock.elapsedRealtime()-lastInput>15000L))
                     delay(1000)
                 }
             }
         }
         setContent {
-            val style=preview?:options
+            val style=preview?:link.board?.style?.glass?.takeIf{it>=0}?.let{options.copy(transparency=it)}?:options
             var hour by remember { mutableIntStateOf(LocalTime.now().hour) }
             LaunchedEffect(active){while(active){hour=LocalTime.now().hour;delay(15000)}}
             val dark=style.dark(isSystemInDarkTheme(),hour)
@@ -148,7 +148,7 @@ class MainActivity:ComponentActivity(){
             pref.getString("lat",null)?.toDoubleOrNull()?:37.41,pref.getString("lon",null)?.toDoubleOrNull()?:126.68))}
         var settings by remember {mutableStateOf(false)}
         var scanning by remember {mutableStateOf(false)}
-        var edit by remember {mutableStateOf(false)}
+        var edit by remember(link.board!=null) {mutableStateOf(false)}
         var selected by remember {mutableIntStateOf(-1)}
         var move by remember {mutableIntStateOf(-1)}
         var seconds by remember {mutableIntStateOf(pref.getInt("seconds",5))}
@@ -164,9 +164,14 @@ class MainActivity:ComponentActivity(){
                 waiting=true
             }
         }
-        val standby=preview==null && waiting && !link.online && !dismissed && !edit && !settings && !scanning &&
+        val locked=link.online && link.state.optBoolean("locked")
+        LaunchedEffect(locked){dismissed=false;if(!locked)onUserInteraction()}
+        DashboardAlerts(link)
+        val standby=preview==null && ((waiting && !link.online)||locked) && !dismissed && !edit && !settings && !scanning &&
             !weatherSettings && proposal==null && endpoint.valid() && options.standby
         LaunchedEffect(link.online){if(link.online) onUserInteraction()}
+        if(link.online&&link.board!=null&&link.state.optBoolean("preview")&&!settings&&!scanning&&!weatherSettings&&proposal==null&&preview==null&&active)
+            DeckPreview(window,link)
         val grid=rememberLazyGridState()
         LaunchedEffect(profile){grid.scrollToItem(0)}
         fun save(list:List<Tile>){
@@ -176,7 +181,8 @@ class MainActivity:ComponentActivity(){
         BackHandler(edit){move=-1;edit=false}
         BoxWithConstraints(Modifier.fillMaxSize()){
             Backdrop()
-            Wallpaper(LocalStyle.current.wallpaper)
+            val wall=link.board?.wall.orEmpty()
+            CanvasBackground(if(preview==null)link.board?.style else null,if(preview==null)wall else "")
             val h=maxHeight
             val gap=h*.021f
             Column(Modifier.fillMaxSize().padding(horizontal=maxWidth*.03f)){
@@ -186,7 +192,8 @@ class MainActivity:ComponentActivity(){
                         LocalInfo(place){weatherSettings=true}
 
                     }
-                    if(edit) Row(Modifier.align(Alignment.Center),verticalAlignment=Alignment.CenterVertically){
+                    if(link.board!=null) StudioNav(link,edit,Modifier.align(Alignment.Center))
+                    else if(edit) Row(Modifier.align(Alignment.Center),verticalAlignment=Alignment.CenterVertically){
                         if(move>=0) Text("교환할 버튼을 선택하세요") else {
                             Box {
                                 IconButton({menu=true}){ Icon(Icons.Rounded.MoreHoriz,"편집 메뉴") }
@@ -224,7 +231,8 @@ class MainActivity:ComponentActivity(){
                 }
                 val area=h*.737f
                 val cell=(area-gap*4)/3
-                LazyVerticalGrid(GridCells.Fixed(6),state=grid,modifier=Modifier.height(area).fillMaxWidth(),
+                if(link.board!=null) StudioBoard(link,edit,active && proposal==null && !standby && !locked && !settings && !scanning && !weatherSettings && preview==null,Modifier.fillMaxWidth().height(area),gap)
+                else LazyVerticalGrid(GridCells.Fixed(6),state=grid,modifier=Modifier.height(area).fillMaxWidth(),
                     contentPadding=PaddingValues(vertical=gap),verticalArrangement=Arrangement.spacedBy(gap),
                     horizontalArrangement=Arrangement.spacedBy(gap)){
                     items(tiles.size,span={ GridItemSpan(tiles[it].span) }) { i ->
@@ -241,10 +249,10 @@ class MainActivity:ComponentActivity(){
                         }
                     }
                 }
-                Usage(if(endpoint.valid()) link.usage else demo,seconds)
+                Usage(if(endpoint.valid()) link.usage else demo,seconds,link.state.optInt("quotaLimit",10))
             }
         }
-        if(standby) Standby(link.status,{dismissed=true},{settings=true},{link.start(endpoint)})
+        if(standby) Standby(if(locked)"잠금" else link.status,{dismissed=true},{settings=true},{link.start(endpoint)})
         if(edit && selected>=0) Editor(tiles.getOrNull(selected),{selected=-1},{move=selected;selected=-1}){ t ->
             val result=tiles.toMutableList()
             when {
@@ -322,8 +330,8 @@ class MainActivity:ComponentActivity(){
     }
     Box(Modifier.fillMaxSize().background(Color(0xff080f20)).clickable{wake()},contentAlignment=Alignment.Center){
         Column(horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(12.dp)){
-            Text(time,fontSize=74.sp,color=Color(0xffe2eeff))
-            Text("PC 연결 대기 중 · $status",color=Color(0xffb4cbed))
+            FlipClock(time)
+            Text(if(status=="잠금")"PC 잠금" else "PC 연결 대기 중 · $status",color=Color(0xffb4cbed))
             Row(horizontalArrangement=Arrangement.spacedBy(12.dp)){
                 Button(retry){ Text("다시 연결") }
                 TextButton(settings){ Text("연결 설정",color=Color.White) }

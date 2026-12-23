@@ -87,8 +87,23 @@ private val timeFormat=DateTimeFormatter.ofPattern("HH:mm")
     val scope=rememberCoroutineScope()
     val y=lat.toDoubleOrNull()
     val x=lon.toDoubleOrNull()
-    AlertDialog(onDismissRequest=close,title={Text("날씨 지역 설정")},text={
+    var forecast by remember{mutableStateOf<List<String>>(emptyList())}
+    LaunchedEffect(old){
+        try{
+            val d=requestWeather("https://api.open-meteo.com/v1/forecast?latitude=${old.lat}&longitude=${old.lon}&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=7").getJSONObject("daily")
+            forecast=List(7){i->
+                val date=LocalDate.parse(d.getJSONArray("time").getString(i)).format(DateTimeFormatter.ofPattern("M/d (E)",Locale.KOREAN))
+                val code=d.getJSONArray("weather_code").getInt(i)
+                val desc=when(code){0,1->"맑음";2,3->"구름";45,48->"안개";in 71..77,85,86->"눈";in 95..99->"뇌우";else->"비"}
+                date+"    "+desc+"    "+d.getJSONArray("temperature_2m_min").getDouble(i).roundToInt()+"° / "+d.getJSONArray("temperature_2m_max").getDouble(i).roundToInt()+"°"
+            }
+        }catch(e:CancellationException){throw e}catch(_:Exception){forecast=listOf("주간 예보를 가져오지 못했습니다.")}
+    }
+    AlertDialog(onDismissRequest=close,title={Text(old.name+" · 주간 예보")},text={
         Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(6.dp)){
+            if(forecast.isEmpty())Text("예보 조회 중") else forecast.forEach{Text(it,fontSize=14.sp)}
+            HorizontalDivider()
+            Text("지역 설정",fontWeight=FontWeight.Bold)
             Text("기본 지역은 인천 연수구입니다. 날씨는 Open-Meteo에서 15분마다 갱신합니다.",fontSize=14.sp)
             Row(verticalAlignment=Alignment.CenterVertically){
                 OutlinedTextField(query,{query=it},Modifier.weight(1f),label={Text("국내 도시 검색")},singleLine=true)

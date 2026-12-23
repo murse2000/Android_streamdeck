@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
+    <OutputType>WinExe</OutputType>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AssemblyName>FlowDeck.Desktop</AssemblyName>
+    <Version>2.6.0</Version>
+    <ApplicationIcon>FlowDeck.ico</ApplicationIcon>
+    <EnableCompressionInSingleFile Condition="'$(PublishSingleFile)'=='true'">true</EnableCompressionInSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App"/>
+    <PackageReference Include="QRCoder" Version="1.10.0"/>
+    <PackageReference Include="NAudio" Version="2.2.1"/>
+    <PackageReference Include="Svg" Version="3.4.8"/>
+    <PackageReference Include="System.Management" Version="8.0.0"/>
+    <PackageReference Include="System.Diagnostics.PerformanceCounter" Version="8.0.0"/>
+    <PackageReference Include="System.IO.Ports" Version="8.0.0"/>
+  </ItemGroup>
+</Project>

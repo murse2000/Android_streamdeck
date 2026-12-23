@@ -33,10 +33,11 @@ val coral=Color(0xffe74e59)
     val radius=if(custom) LocalStyle.current.radius.dp else 26.dp
     val alpha=if(custom) 1f-LocalStyle.current.transparency/100f else .72f
     val s=RoundedCornerShape(radius)
+    val shade=if(custom)(LocalPad.current?.dynamic?.optInt("shade",100)?:100).coerceIn(0,200)/100f else 1f
     return drawBehind {
         for(step in 1..5) {
             val pad=step.dp.toPx()
-            drawRoundRect(Color(0xff456aa8).copy(.022f),Offset(-pad,4.dp.toPx()-pad),
+            drawRoundRect(Color(0xff456aa8).copy(.022f*shade),Offset(-pad,4.dp.toPx()-pad),
                 Size(size.width+2*pad,size.height+2*pad),CornerRadius(radius.toPx()+pad))
         }
     }
@@ -72,6 +73,9 @@ val coral=Color(0xffe74e59)
 @Composable fun Glyph(icon:String,size:Dp){
     val m=Modifier.size(size)
     when(icon){
+        "cancel" -> Icon(Icons.Rounded.StopCircle,null,m,tint=coral)
+        "macro" -> Icon(Icons.Rounded.AccountTree,null,m,tint=blue)
+        "timer" -> Icon(Icons.Rounded.Timer,null,m,tint=green)
         "chrome" -> Canvas(m){
             for((j,c) in listOf(0xffed4136,0xffffbc10,0xff16ac64).withIndex())
                 drawArc(Color(c),210f+j*120,120.3f,true)
@@ -98,9 +102,13 @@ val coral=Color(0xffe74e59)
 }
 
 @Composable fun TileIcon(tile:Tile,size:Dp){
+    if(tile.image.startsWith("anim:")){AnimatedIcon(tile.image,size);return}
     val bitmap=remember(tile.image){
         if(tile.image.isEmpty()) null else runCatching{
             val bytes=Base64.getDecoder().decode(tile.image)
+            val options=BitmapFactory.Options().apply { inJustDecodeBounds=true }
+            BitmapFactory.decodeByteArray(bytes,0,bytes.size,options)
+            require(options.outWidth in 1..1024 && options.outHeight in 1..1024)
             BitmapFactory.decodeByteArray(bytes,0,bytes.size)?.asImageBitmap()
         }.getOrNull()
     }
@@ -125,7 +133,7 @@ val coral=Color(0xffe74e59)
         }
     } else if(tile.kind=="volume" && !edit){
         Row(Modifier.fillMaxSize().padding(horizontal=14.dp),verticalAlignment=Alignment.CenterVertically){
-            IconButton(onClick={send("transport","mute")}) { Icon(Icons.Rounded.VolumeUp,"음소거 전환",Modifier.size(30.dp)) }
+            IconButton(onClick={send("transport","mute")}) { Icon(if(link.state.optBoolean("silent"))Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp,"음소거 전환",Modifier.size(30.dp)) }
             Slider(value.toFloat(),{ raw ->
                 dragging=raw.toInt()
                 live.update(raw.toInt(),android.os.SystemClock.elapsedRealtime())?.let { send("volume",it.toString()) }
@@ -142,17 +150,25 @@ val coral=Color(0xffe74e59)
         val height=maxHeight
         val style=LocalStyle.current
         val d=minOf(maxHeight*.4f,maxWidth*.43f,61.dp)*(style.iconScale/100f)
-        Column(horizontalAlignment=Alignment.CenterHorizontally) {
-            if(tile.kind=="mic" && !link.muted && tile.image.isEmpty()) Icon(Icons.Rounded.Mic,null,Modifier.size(d),tint=green)
+        val pad=LocalPad.current
+        val side=pad?.side?:0
+        @Composable fun Symbol(){
+            if(pad?.kind=="folder"&&(pad.dynamic.optJSONArray("folder")?.length()?:0)>0)FolderSymbols(pad,d)
+            else if(tile.kind=="mic" && !link.muted && tile.image.isEmpty()) Icon(Icons.Rounded.Mic,null,Modifier.size(d),tint=green)
             else TileIcon(tile,d)
-            Spacer(Modifier.height(height*.055f))
+            }
+        @Composable fun Caption(mod:Modifier){
             val label=when(tile.kind){
                 "mic"->tile.name+if(link.muted) " 끔" else " 켬"
                 "focus"->tile.name+if(link.focus) " 켬" else ""
                 else->tile.name
             }
             Text(label,color=ink,fontSize=(minOf(height.value*.16f,18f)*style.fontScale/100f).sp,fontWeight=FontWeight.Medium,
-                maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.padding(horizontal=6.dp))
+                maxLines=1,overflow=TextOverflow.Ellipsis,textAlign=when(pad?.align){1->androidx.compose.ui.text.style.TextAlign.Left;2->androidx.compose.ui.text.style.TextAlign.Right;else->androidx.compose.ui.text.style.TextAlign.Center},modifier=mod.padding(horizontal=6.dp))
+        }
+        if(side==0)Column(horizontalAlignment=Alignment.CenterHorizontally){Symbol();Spacer(Modifier.height(height*.055f));Caption(Modifier.fillMaxWidth())}
+        else Row(Modifier.fillMaxWidth().padding(horizontal=6.dp),verticalAlignment=Alignment.CenterVertically){
+            if(side==1)Symbol();Caption(Modifier.weight(1f));if(side==2)Symbol()
         }
     }
 }
@@ -168,7 +184,7 @@ fun countdown(reset:Long?,now:Long):String {
         else -> "<1m"
     }
 }
-@Composable fun Usage(data:List<Service>,seconds:Int){
+@Composable fun Usage(data:List<Service>,seconds:Int,threshold:Int=10){
     var index by remember(data.map{it.name}) { mutableIntStateOf(0) }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()/1000) }
     LaunchedEffect(Unit){while(true){delay(1000);now=System.currentTimeMillis()/1000}}
@@ -194,7 +210,7 @@ fun countdown(reset:Long?,now:Long):String {
                         }
                         Spacer(Modifier.height(6.dp))
                         Box(Modifier.fillMaxWidth().height(7.dp).clip(CircleShape).background(if(q.left==null) Color.LightGray else coral.copy(.8f))){
-                            q.left?.let { Box(Modifier.fillMaxHeight().fillMaxWidth(it/100f).background(green)) }
+                            q.left?.let { Box(Modifier.fillMaxHeight().fillMaxWidth(it/100f).background(if(threshold>0&&it<=threshold)coral else green)) }
                         }
                     }
                 }

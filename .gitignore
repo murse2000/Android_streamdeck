@@ -13,3 +13,7 @@ __pycache__/
 *.aab
 keystore.properties
 .env*
+
+desktop/bin/
+desktop/obj/
+artifacts/
