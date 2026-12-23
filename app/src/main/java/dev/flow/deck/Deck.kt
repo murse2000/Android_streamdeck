@@ -32,7 +32,9 @@ fun validIconImage(image:String):Boolean{
     return bytes.size>=8 && bytes[0]==0x89.toByte() && bytes[1]==0x50.toByte() && bytes[2]==0x4E.toByte() && bytes[3]==0x47.toByte()
 }
 
-data class Tile(val name:String,val icon:String,val kind:String,val value:String="",val span:Int=1,val image:String="") {
+data class Tile(val name:String,val icon:String,val kind:String,val value:String="",val span:Int=1,val image:String="",val repeatMs:Int=0,val tone:Int=0) {
+    val repeatable get()=kind=="key" || (kind=="transport" && value in listOf("up","down","next","prev"))
+    fun localJson()=json().put("repeatMs",repeatMs).put("tone",tone)
     fun json():JSONObject{
         val o=JSONObject().put("name",name).put("icon",icon).put("kind",kind).put("value",value).put("span",span)
         if(image.isNotEmpty()) o.put("image",image)
@@ -55,7 +57,7 @@ fun defaults(i:Int):List<Tile> {
 }
 fun load(p:SharedPreferences,i:Int)=runCatching {
     val a=JSONArray(p.getString("tiles$i",null)!!)
-    List(a.length()){j->a.getJSONObject(j).run{Tile(getString("name"),getString("icon"),getString("kind"),getString("value"),getInt("span"),optString("image",""))}}
+    List(a.length()){j->a.getJSONObject(j).run{Tile(getString("name"),getString("icon"),getString("kind"),getString("value"),getInt("span"),optString("image",""),optInt("repeatMs").takeIf { it in listOf(100,200,400) }?:0,optInt("tone",0))}}
 }.getOrElse { defaults(i) }
 
 fun sample():List<Service> {

@@ -129,7 +129,7 @@ fun QrScannerScreen(onClose:()->Unit,onScanned:(String)->Unit){
             Text("PC 화면의 Flow Deck QR 촬영",color=ink,fontSize=18.sp,fontWeight=FontWeight.Bold,
                 modifier=Modifier.glass().padding(horizontal=14.dp,vertical=8.dp))
         }
-        Text("QR을 찍으면 주소·지문·토큰이 자동 저장되고 바로 연결됩니다.",color=ink,fontSize=14.sp,
+        Text("QR을 찍은 뒤 PC 정보를 확인하고 연결하세요.",color=ink,fontSize=14.sp,
             modifier=Modifier.align(Alignment.BottomCenter).padding(18.dp).glass().padding(horizontal=14.dp,vertical=8.dp))
     }
 }

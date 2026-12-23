@@ -74,11 +74,18 @@ class Link(val notice:(String)->Unit) {
     private val main=Handler(Looper.getMainLooper())
     private var socket:WebSocket?=null
     private var id=0L
+    private val pending=mutableMapOf<Long,(Boolean)->Unit>()
+    private fun cancelPending(){
+        val callbacks=pending.values.toList()
+        pending.clear()
+        callbacks.forEach { it(false) }
+    }
     private var delay=1000L
     private var client:OkHttpClient?=null
 
     fun stop() {
         main.removeCallbacksAndMessages(null)
+        cancelPending()
         socket?.cancel()
         socket=null
         offer=null
@@ -128,7 +135,11 @@ class Link(val notice:(String)->Unit) {
                                 runCatching { parseOffer(m) }.onSuccess { offer=it }
                                     .onFailure { notice("PC 배치 형식을 확인하세요") }
                             }
-                            "ack" -> if(!m.getBoolean("ok")) notice(m.optString("error","실행 실패").take(100))
+                            "ack" -> {
+                                val ok=m.getBoolean("ok")
+                                pending.remove(m.getLong("id"))?.invoke(ok)
+                                if(!ok) notice(m.optString("error","실행 실패").take(100))
+                            }
                         }
                     }.onFailure { status="응답 오류";ws.cancel() }
                 }
@@ -141,6 +152,7 @@ class Link(val notice:(String)->Unit) {
                 main.post {
                     if(socket!==ws) return@post
                     online=false
+                    cancelPending()
                     offer=null
                     socket=null
                     usage=emptyList()
@@ -160,9 +172,16 @@ class Link(val notice:(String)->Unit) {
         if(online) socket?.send(JSONObject().put("v",1).put("type","layout")
             .put("profile",profile).put("tiles",JSONArray(tiles.map{it.json()})).toString())
     }
-    fun send(action:String,value:String) {
+    fun send(action:String,value:String,result:(Boolean)->Unit) {
         val m=JSONObject().put("v",1).put("type","action").put("id",++id)
             .put("action",action).put("value",value)
-        if(!online || socket?.send(m.toString())!=true) notice("PC 연결을 확인하세요")
+        if(!online || socket?.send(m.toString())!=true) {
+            result(false)
+            notice("PC 연결을 확인하세요")
+            return
+        }
+        val request=id
+        pending[request]=result
+        main.postDelayed({ pending.remove(request)?.invoke(false) },4000)
     }
 }

@@ -23,28 +23,40 @@ import kotlinx.coroutines.delay
 import java.util.Base64
 
 val blue=Color(0xff087cff)
-val ink=Color(0xff182235)
+val LocalDark=staticCompositionLocalOf { false }
+val ink:Color @Composable get()=if(LocalDark.current) Color(0xffeef4ff) else Color(0xff182235)
+val glassTint:Color @Composable get()=if(LocalDark.current) Color(0xff24304a) else Color.White
 val green=Color(0xff009b76)
 val coral=Color(0xffe74e59)
-fun Modifier.glass(selected:Boolean=false,tint:Color=Color.White):Modifier {
-    val s=RoundedCornerShape(26.dp)
+@Composable fun Modifier.glass(selected:Boolean=false,tint:Color=glassTint,custom:Boolean=false):Modifier {
+    val dark=LocalDark.current
+    val radius=if(custom) LocalStyle.current.radius.dp else 26.dp
+    val alpha=if(custom) 1f-LocalStyle.current.transparency/100f else .72f
+    val s=RoundedCornerShape(radius)
     return drawBehind {
         for(step in 1..5) {
             val pad=step.dp.toPx()
             drawRoundRect(Color(0xff456aa8).copy(.022f),Offset(-pad,4.dp.toPx()-pad),
-                Size(size.width+2*pad,size.height+2*pad),CornerRadius(26.dp.toPx()+pad))
+                Size(size.width+2*pad,size.height+2*pad),CornerRadius(radius.toPx()+pad))
         }
     }
-        .clip(s).background(Brush.linearGradient(listOf(tint.copy(.89f),tint.copy(.55f))))
-        .border(if(selected) 2.dp else 1.dp,if(selected) blue else Color.White.copy(.92f),s)
+        .clip(s).background(Brush.linearGradient(listOf(tint.copy((alpha+.17f).coerceAtMost(1f)),tint.copy(alpha-.17f))))
+        .border(if(selected) 2.dp else 1.dp,if(selected) blue else Color.White.copy(if(dark) .14f else .92f),s)
 }
 
 @Composable fun Backdrop(){
+    val dark=LocalDark.current
     Canvas(Modifier.fillMaxSize()){
         val w=size.width; val h=size.height
+        if(dark){
+            drawRect(Color(0xff0b1222))
+            drawRect(Brush.radialGradient(listOf(Color(0xff153f61),Color.Transparent),Offset(0f,h*.8f),w*.62f))
+            drawRect(Brush.radialGradient(listOf(Color(0xff32294f),Color.Transparent),Offset(w,h),w*.58f))
+        } else {
         drawRect(Brush.linearGradient(listOf(Color(0xffe5f1ff),Color(0xfff6f6fd),Color(0xffffe5d9)),end=Offset(w,h*.2f)))
         drawRect(Brush.radialGradient(listOf(Color(0xff9dcfff),Color.Transparent),Offset(0f,h*.89f),w*.65f))
         drawRect(Brush.radialGradient(listOf(Color(0xffbdbcf8),Color.Transparent),Offset(w,h),w*.62f))
+        }
         for(j in 0..2){
             val y=h*(.75f+j*.15f)
             val p=Path().apply {
@@ -52,7 +64,7 @@ fun Modifier.glass(selected:Boolean=false,tint:Color=Color.White):Modifier {
                 cubicTo(w*.44f,y-h*.42f,w*.58f,y+h*.26f,w,y-h*.52f)
                 lineTo(w,h);lineTo(0f,h);close()
             }
-            drawPath(p,Brush.linearGradient(listOf(Color.White.copy(.47f),Color.White.copy(.04f)),Offset(0f,y-h*.35f),Offset(w*.25f,y)))
+            drawPath(p,Brush.linearGradient(listOf(Color.White.copy(if(dark).05f else .47f),Color.White.copy(if(dark).01f else .04f)),Offset(0f,y-h*.35f),Offset(w*.25f,y)))
         }
     }
 }
@@ -75,12 +87,12 @@ fun Modifier.glass(selected:Boolean=false,tint:Color=Color.White):Modifier {
             }
             drawPath(p,Brush.linearGradient(listOf(Color(0xff00bcfd),Color(0xff0568c5))))
         }
-        "term" -> Box(m.background(ink,RoundedCornerShape(10.dp)),contentAlignment=Alignment.Center){
+        "term" -> Box(m.background(Color(0xff182235),RoundedCornerShape(10.dp)),contentAlignment=Alignment.Center){
             Text(">_",color=Color.White,fontSize=(size.value*.48f).sp,fontWeight=FontWeight.Bold)
         }
         else -> Icon(icons[icon]?:Icons.Rounded.Star,null,m,tint=when(icon){
             "folder"->Color(0xffffbb06);"note","save"->blue;"moon"->Color(0xff8853ff)
-            "mic"->coral;else->Color(0xff3a4559)
+            "mic"->coral;else->if(LocalDark.current) ink else Color(0xff3a4559)
         })
     }
 }
@@ -98,6 +110,7 @@ fun Modifier.glass(selected:Boolean=false,tint:Color=Color.White):Modifier {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable fun Controls(tile:Tile,link:Link,edit:Boolean,send:(String,String)->Unit){
+    val live=remember { VolumeStream() }
     var dragging by remember { mutableStateOf<Int?>(null) }
     val value=dragging?:link.volume
     if(tile.kind=="media" && !edit){
@@ -113,8 +126,11 @@ fun Modifier.glass(selected:Boolean=false,tint:Color=Color.White):Modifier {
     } else if(tile.kind=="volume" && !edit){
         Row(Modifier.fillMaxSize().padding(horizontal=14.dp),verticalAlignment=Alignment.CenterVertically){
             IconButton(onClick={send("transport","mute")}) { Icon(Icons.Rounded.VolumeUp,"음소거 전환",Modifier.size(30.dp)) }
-            Slider(value.toFloat(),{dragging=it.toInt()},Modifier.weight(1f),valueRange=0f..100f,
-                onValueChangeFinished={send("volume",(dragging?:value).toString());dragging=null},
+            Slider(value.toFloat(),{ raw ->
+                dragging=raw.toInt()
+                live.update(raw.toInt(),android.os.SystemClock.elapsedRealtime())?.let { send("volume",it.toString()) }
+            },Modifier.weight(1f),valueRange=0f..100f,
+                onValueChangeFinished={live.finish(dragging?:value)?.let { send("volume",it.toString()) };dragging=null},
                 thumb={Box(Modifier.size(29.dp).shadow(4.dp,CircleShape).background(Color.White,CircleShape))},
                 track={Box(Modifier.fillMaxWidth().height(12.dp).clip(CircleShape).background(Color(0xffcbd8eb))){
                     Box(Modifier.fillMaxHeight().fillMaxWidth(it.value/100f).background(blue))
@@ -124,7 +140,8 @@ fun Modifier.glass(selected:Boolean=false,tint:Color=Color.White):Modifier {
         }
     } else BoxWithConstraints(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){
         val height=maxHeight
-        val d=minOf(maxHeight*.4f,maxWidth*.43f,61.dp)
+        val style=LocalStyle.current
+        val d=minOf(maxHeight*.4f,maxWidth*.43f,61.dp)*(style.iconScale/100f)
         Column(horizontalAlignment=Alignment.CenterHorizontally) {
             if(tile.kind=="mic" && !link.muted && tile.image.isEmpty()) Icon(Icons.Rounded.Mic,null,Modifier.size(d),tint=green)
             else TileIcon(tile,d)
@@ -134,7 +151,7 @@ fun Modifier.glass(selected:Boolean=false,tint:Color=Color.White):Modifier {
                 "focus"->tile.name+if(link.focus) " 켬" else ""
                 else->tile.name
             }
-            Text(label,color=ink,fontSize=minOf(height.value*.16f,18f).sp,fontWeight=FontWeight.Medium,
+            Text(label,color=ink,fontSize=(minOf(height.value*.16f,18f)*style.fontScale/100f).sp,fontWeight=FontWeight.Medium,
                 maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.padding(horizontal=6.dp))
         }
     }
